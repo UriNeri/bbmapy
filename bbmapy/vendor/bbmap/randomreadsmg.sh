@@ -3,7 +3,7 @@
 usage(){
 echo "
 Written by Brian Bushnell
-Last modified February 11, 2026
+Last modified September 18, 2026
 
 Description:  Generates synthetic reads from a set of fasta assemblies.
 Each assembly is assigned a random coverage level, with optional custom 
@@ -51,8 +51,41 @@ threads=        Set the max number of threads; default is logical core count.
                 By default each input file uses 1 thread.  This flag will
                 also force multithreaded processing when there is exactly 1
                 input file, increasing speed for a complex simulation.
-seed=-1         If positive, use the specified RNG seed.  This will cause
-                deterministic output if threads=1.
+seed=-1         If non-negative, use the specified RNG seed.  Output content is
+                then deterministic regardless of thread count: each input file's
+                reads are a pure function of (seed, seed2, filename).
+
+Multi-sample simulation parameters:
+These allow generating multiple correlated samples from one genome set, for
+testing differential-coverage binners.  Each sample is one invocation.
+depthseed=-1    Seed for per-file base depth assignment; -1 uses 'seed'.
+                Invocations sharing a depthseed (with different seeds) draw the
+                SAME base depth per genome, so samples are correlated.
+jitter=0.0      Multiply each file's depth by a random factor, symmetric in log
+                space; jitter=0.1 gives roughly +-10% per-sample variation
+                around the base depth.  With jitter=0 and a shared depthseed,
+                samples are exact-duplicate in depth (fully correlated).
+seed2=-1        Optional separate seed for the jitter stream; -1 uses 'seed'.
+                Only needed to reproduce one specific jitter pattern
+                independently of the generation seed.
+zeroprob=0      Probability that each genome is ABSENT (depth 0) from this
+                sample.  Keyed on depthseed, so samples sharing a depthseed
+                share their presence/absence pattern while independent
+                depthseeds draw independently - mimics sparse communities
+                (e.g. NEON soil) that are mostly zeros in every library.
+                Applies only to randomly-chosen depths, not custom or reads=.
+zeroprobbias=0  Bias absence probability by input-file rank: 0 gives every
+                file the flat zeroprob; 1 ramps linearly so the last file is
+                ~2x as likely to be absent as average and the first ~0x.
+                Mean absence stays at zeroprob.  Real communities concentrate
+                absence in their rare tail, so the same genomes go missing
+                from many samples; bias magnifies such shared-zero collisions
+                between independent samples.
+Example - four correlated samples, ~10% depth wiggle, same community:
+  for S in 1 2 3 4; do
+    randomreadsmg.sh config=genomes.txt depthseed=777 seed=\$S jitter=0.1 \\
+      out=sample\$S.fq.gz
+  done
 
 Artifact parameters
 pcr=0.0         Add PCR duplicates at this rate (0-1).
@@ -106,6 +139,10 @@ irate=-1        Insertion rate; default 0.0055 ONT / 0.000055 PB.
 drate=-1        Deletion rate; default 0.0045 ONT / 0.000045 PB.
 hrate=-1        Homopolymer error boost; default 0.02 ONT / 0.000015 PB.
                 The indel chance increases this much per homopolymer base.
+addcigar=f      Append an exact extended CIGAR to PacBio/ONT read headers.
+                Uses forward-reference order with =,X,I,D and M (ambiguous).
+                Default false preserves legacy headers and output bytes.
+                Circular and Illumina modes are not currently supported.
 
 Coverage variation parameters (used with 'sinewave' flag):
 sinewave=f      Enable realistic coverage variation within contigs.
@@ -169,7 +206,7 @@ setEnv(){
 launch() {
 	CMD="java $EA $EOOM $SIMD $XMX $XMS -cp $CP synth.RandomReadsMG $@"
 	echo "$CMD" >&2
-	eval $CMD
+	java $EA $EOOM $SIMD $XMX $XMS -cp "$CP" synth.RandomReadsMG "$@"
 }
 
 resolveSymlinks

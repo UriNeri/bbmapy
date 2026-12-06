@@ -27,7 +27,7 @@ k=19            K-mer length for hashing.
 buckets=128     Number of DDL buckets.
 exponent=4      Exponent bits.
 records=5       Max hits to return per query.
-minhits=8       Minimum shared index keys to compare a ref.
+minhits=5       Minimum shared index keys to compare a ref.
 buffer=0        Alignment buffer size.
 maxsize=100000000  Max request body size in bytes (default 100MB).
 t=4             Number of handler threads.
@@ -80,7 +80,7 @@ setEnv(){
 launch() {
 	CMD="java $EA $EOOM $SIMD $XMX $XMS -cp $CP ddl.SSUServer $@"
 	echo "$CMD" >&2
-	eval $CMD
+	java $EA $EOOM $SIMD $XMX $XMS -cp "$CP" ddl.SSUServer "$@"
 }
 
 resolveSymlinks

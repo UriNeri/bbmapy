@@ -5,9 +5,9 @@ echo "
 Written by Brian Bushnell
 Last modified September 27, 2018
 
-Description:  Generates a prokaryotic gene model (.pkm) for gene calling.
+Description:  Generates a prokaryotic gene model (.pgm) for gene calling.
 Input is fasta and gff files.
-The .pkm file may be used by CallGenes.
+The .pgm file may be used by CallGenes.
 
 Usage:  analyzegenes.sh in=x.fa gff=x.gff out=x.pgm
 
@@ -18,6 +18,16 @@ gff=<file>      A gff file or comma-delimited list.  This is optional;
                 If absent, a fasta file 'foo.fasta' will imply the
                 presence of 'foo.gff'.
 out=<file>      Output pgm file.
+a48=t          Write exact integer counts in compact A48 encoding.
+                Set a48=f for decimal text.  Both formats can be read automatically.
+transl_table=  Optional NCBI code (4, 11, or 25) used for training start/stop sites.
+                Every CDS must explicitly declare this table in its GFF.
+                Missing or mixed table declarations fail before training.
+codefile=     Complete custom codon TSV; mutually exclusive with transl_table.
+                Custom-code identity cannot be checked against numbered GFF tables.
+                Without either selector, historical training behavior is retained.
+                Record the selected code with the model; PGM loading does not
+                automatically select a translation table in CallGenes.
 
 Please contact Brian Bushnell at bbushnell@lbl.gov if you encounter any problems.
 For documentation and the latest version, visit: https://bbmap.org
@@ -55,7 +65,7 @@ setEnv(){
 launch() {
 	CMD="java $EA $EOOM $SIMD $XMX $XMS -cp $CP prok.AnalyzeGenes $@"
 	echo "$CMD" >&2
-	eval $CMD
+	java $EA $EOOM $SIMD $XMX $XMS -cp "$CP" prok.AnalyzeGenes "$@"
 }
 
 resolveSymlinks

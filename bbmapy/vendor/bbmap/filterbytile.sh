@@ -19,6 +19,10 @@ performance when processing one lane at a time.  For this purpose it is best
 to use as much memory as possible (e.g., 200GB RAM for 5 billion reads),
 though it will still work with much less memory.
 
+For reproducible output, run single-threaded (t=1).  With multiple threads the
+kmer-uniqueness metric is not perfectly deterministic across thread counts;
+quality and error-rate metrics are unaffected.
+
 Please read bbmap/docs/guides/FilterByTileGuide.txt for more information.
 
 
@@ -37,6 +41,8 @@ interleaved=auto    Set true/false to override autodetection of the
 Output parameters:
 out=<file>          Output file for filtered reads.
 dump=<file>         Write a summary of quality information by coordinates.
+dumpversion=3       Output dump format: 3 preserves the legacy layout (default);
+                    4 appends exact scalar tile counters. Readers accept both.
                     This can be later used for filtering individual libraries.
 counts=<file>       Write barcode counts.
 
@@ -170,7 +176,7 @@ setEnv(){
 launch() {
 	CMD="java $EA $EOOM $SIMD $XMX $XMS -cp $CP hiseq.AnalyzeFlowCell $@"
 	echo "$CMD" >&2
-	eval $CMD
+	java $EA $EOOM $SIMD $XMX $XMS -cp "$CP" hiseq.AnalyzeFlowCell "$@"
 }
 
 resolveSymlinks

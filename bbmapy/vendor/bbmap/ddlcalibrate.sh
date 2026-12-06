@@ -20,7 +20,6 @@ Estimator types (loglogtype= or type=):
   ddl8          DynamicDemiLog8, 8-bit mantissa.
   dll2          DynamicLogLog2, 2-bit registers.
   dll3          DynamicLogLog3, 3-bit registers (1-bit mantissa).
-  dll3v2        DynamicLogLog3v2, variant with social promotion.
   dll4          DynamicLogLog4, 4-bit registers (no mantissa).
   dll4m         DynamicLogLog4m, mantissa variant.
   bdll3         BankedDynamicLogLog3, banked 3-bit registers.
@@ -76,6 +75,7 @@ Occupancy       Fraction of DDL buckets with any data (averaged across all DDLs)
 *_err           Signed relative error: (estimate - true) / true.  Zero = unbiased.
 *_abs           Mean absolute relative error.  Zero = perfectly accurate.
 *_std           Population stdev of relative error across DDL instances.  Zero = no variance.
+M16h_*, M*L*P*  Reserved placeholder columns; zero means not computed.
 
 File 3 output columns (out3=, v4 CF table):
 TrueCard        Integer ground-truth cardinality (key for CF lookup).
@@ -144,7 +144,7 @@ setEnv(){
 launch() {
 	CMD="java $EA $EOOM $SIMD $XMX $XMS -cp $CP cardinality.DDLCalibrationDriver2 $@"
 	echo "$CMD" >&2
-	eval $CMD
+	java $EA $EOOM $SIMD $XMX $XMS -cp "$CP" cardinality.DDLCalibrationDriver2 "$@"
 }
 
 resolveSymlinks

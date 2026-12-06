@@ -20,6 +20,7 @@ fi
 # Initialize global variables
 XMX=""
 XMS=""
+XSS=""
 EA="-ea"
 EOOM=""
 SIMD=""
@@ -44,6 +45,10 @@ detectCPUVectorSupport() {
 		if grep -q "sve" /proc/cpuinfo; then
 			return 0
 		fi
+		# AArch64 Advanced SIMD (NEON) supports the fixed 128-bit backend.
+		if grep -qw "asimd" /proc/cpuinfo; then
+			return 0
+		fi
 	fi
 	
 	# macOS x86_64: Use sysctl for AVX2
@@ -51,7 +56,10 @@ detectCPUVectorSupport() {
 		if sysctl -a 2>/dev/null | grep -q "hw.optional.avx2.*: 1"; then
 			return 0
 		fi
-		# TODO: macOS ARM (Apple Silicon) - need to verify SVE support detection
+		# Apple Silicon uses 128-bit Advanced SIMD; SVE is not required.
+		if [ "$(sysctl -n hw.optional.neon 2>/dev/null)" = "1" ]; then
+			return 0
+		fi
 	fi
 	
 	return 1
@@ -63,8 +71,13 @@ detectJavaVersion() {
 		return 1  # Java not found
 	fi
 	
-	# Get version string
-	local version_output=$(java --version 2>&1 | head -n 1)
+	# Get version string. JDK_JAVA_OPTIONS/_JAVA_OPTIONS/JAVA_TOOL_OPTIONS all make the JVM
+	# print a "Picked up ..." (JDK_JAVA_OPTIONS: "NOTE: Picked up ...") line to stderr before
+	# the real version line when set, so a plain `head -n 1` would capture that instead and
+	# detectJavaVersion() would always report "not found" -- silently disabling SIMD
+	# autodetection whenever any of those env vars are set. Grep for the two version-line
+	# formats this function actually parses below, so only a real version line is kept.
+	local version_output=$(java --version 2>&1 | grep -e "openjdk [0-9]" -e "java version" | head -n 1)
 	
 	# Extract major version number
 	# Handles formats like:
@@ -116,12 +129,16 @@ normalizeMemory() {
 	# Strip any existing prefix variations
 	mem="${mem#-Xmx}"
 	mem="${mem#-Xms}"
+	mem="${mem#-Xss}"
 	mem="${mem#Xmx}"
 	mem="${mem#Xms}"
+	mem="${mem#Xss}"
 	mem="${mem#-xmx}"
 	mem="${mem#-xms}"
+	mem="${mem#-xss}"
 	mem="${mem#xmx}"
 	mem="${mem#xms}"
+	mem="${mem#xss}"
 	
 	# Check if already has suffix (case-insensitive)
 	case "$mem" in
@@ -189,8 +206,10 @@ normalizeMemory() {
 parseJavaArgs() {
 	local setxmx=0
 	local setxms=0
+	local setxss=0
 	local defaultXmx="4g"  # Default max heap
 	local defaultXms=""	 # Default min heap (empty = same as Xmx)
+	local defaultXss=""	 # Default thread stack (empty = wrapper/JVM default)
 	local memPercent=84
 	local memMode="auto"
 	local simd_specified=0
@@ -202,6 +221,8 @@ parseJavaArgs() {
 			defaultXmx="$(echo "$arg" | cut -d= -f2)"
 		elif [ "${arg%%=*}" = "--xms" ]; then
 			defaultXms="$(echo "$arg" | cut -d= -f2)"
+		elif [ "${arg%%=*}" = "--xss" ]; then
+			defaultXss="$(echo "$arg" | cut -d= -f2)"
 		elif [ "${arg%%=*}" = "--mem" ]; then
 			# Legacy: sets both to same value
 			defaultXmx="$(echo "$arg" | cut -d= -f2)"
@@ -238,6 +259,16 @@ parseJavaArgs() {
 			value="${value#=}"
 			XMS=$(normalizeMemory "$value" "-Xms")
 			setxms=1
+		elif case "$arg" in -[xX][sS][sS]*|[xX][sS][sS]*) true;; *) false;; esac; then
+			# Extract the thread-stack value using the same JVM-flag convention.
+			local value="$arg"
+			value="${value#-}"; value="${value#-}"; value="${value#-}"
+			case "$value" in
+				[xX][sS][sS]*) value="${value#[xX][sS][sS]}" ;;
+			esac
+			value="${value#=}"
+			XSS=$(normalizeMemory "$value" "-Xss")
+			setxss=1
 		
 		# Assertion settings
 		elif [ "$arg" = "-da" ] || [ "$arg" = "-ea" ]; then
@@ -279,7 +310,8 @@ parseJavaArgs() {
 	
 	# Auto-detect SIMD if not explicitly specified
 	if [ "$simd_specified" = "0" ]; then
-		autoDetectSIMD
+		# Missing vector support is a normal scalar fallback, including under set -e.
+		autoDetectSIMD || :
 	fi
 	
 	# Handle Xmx (max heap)
@@ -315,6 +347,11 @@ parseJavaArgs() {
 		local substring=$(echo $XMS | cut -d's' -f 2)
 		XMX="-Xmx$substring"
 	fi
+
+	# Wrapper defaults remain in effect unless the user supplied an explicit -Xss.
+	if [ "$setxss" = "0" ] && [ -n "$defaultXss" ]; then
+		XSS=$(normalizeMemory "$defaultXss" "-Xss")
+	fi
 	
 	z="$XMX"
 	z2="$XMS"
@@ -347,7 +384,7 @@ getJavaCommand() {
 	parseJavaArgs "$@"
 	setEnvironment
 	
-	local JAVA_CMD="java $EA $EOOM $PROXY $XMX $XMS $SIMD"
+	local JAVA_CMD="java $EA $EOOM $PROXY $XMX $XMS $XSS $SIMD"
 	echo "$JAVA_CMD"
 }
 

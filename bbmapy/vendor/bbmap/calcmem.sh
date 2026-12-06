@@ -7,7 +7,7 @@
 #	echo "Last modified November 3, 2025"
 #}
 
-# Detect if CPU supports AVX2 (or ARM SVE equivalent)
+# Detect AVX2 or ARM vector support; Java selects the supported fixed width.
 detectCPUVectorSupport() {
 	if [ -f /proc/cpuinfo ]; then
 		# x86_64: Check for AVX2 (256-bit minimum)
@@ -22,11 +22,19 @@ detectCPUVectorSupport() {
 		if grep -q "sve" /proc/cpuinfo; then
 			return 0
 		fi
+		# AArch64 Advanced SIMD (NEON) supports the fixed 128-bit backend.
+		if grep -qw "asimd" /proc/cpuinfo; then
+			return 0
+		fi
 	fi
 	
 	# macOS x86_64: Use sysctl for AVX2
 	if command -v sysctl >/dev/null 2>&1; then
 		if sysctl -a 2>/dev/null | grep -q "hw.optional.avx2.*: 1"; then
+			return 0
+		fi
+		# Apple Silicon uses 128-bit Advanced SIMD; SVE is not required.
+		if [ "$(sysctl -n hw.optional.neon 2>/dev/null)" = "1" ]; then
 			return 0
 		fi
 	fi
@@ -40,6 +48,11 @@ detectJavaVersion() {
 		return 1
 	fi
 	
+	# TODO: Confirmed detection bug: JAVA_TOOL_OPTIONS makes Java print a
+	# "Picked up JAVA_TOOL_OPTIONS" banner before its version. Reading only
+	# that line disables automatic SIMD even on a supported JDK/CPU. The
+	# current javasetup.sh version probe filters for the actual version line.
+	# Until this helper is repaired, controlled experiments must pin SIMD.
 	local version_output=$(java --version 2>&1 | head -n 1)
 	local major_version=0
 	
@@ -70,6 +83,7 @@ parseXmx () {
 	
 	local setxmx=0
 	local setxms=0
+	local setxss=0
 	local simd_specified=0
 	
 	SIMD=""
@@ -96,6 +110,18 @@ parseXmx () {
 		elif [[ "$arg" = "Xms"* ]]; then
 			z2="-$arg"
 			setxms=1
+		elif [[ "$arg" = "Xss="* ]] || [[ "$arg" = "xss="* ]]; then
+			XSS="-Xss"${arg:4}
+			setxss=1
+		elif [[ "$arg" = "-Xss="* ]] || [[ "$arg" = "-xss="* ]]; then
+			XSS="-Xss"${arg:5}
+			setxss=1
+		elif [[ "$arg" = "-Xss"* ]] || [[ "$arg" = "-xss"* ]]; then
+			XSS="-X"${arg:2}
+			setxss=1
+		elif [[ "$arg" = "Xss"* ]] || [[ "$arg" = "xss"* ]]; then
+			XSS="-X"${arg:1}
+			setxss=1
 		elif [[ "$arg" = "-da" ]] || [[ "$arg" = "-ea" ]]; then
 			EA="$arg"
 		elif [[ "$arg" = "da" ]] || [[ "$arg" = "ea" ]]; then

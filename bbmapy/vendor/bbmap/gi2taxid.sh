@@ -15,15 +15,15 @@ Parameters:
 in=<file>       Input sequences; required parameter.  Must be fasta.
                 This can alternatively be a comma-delimited list,
                 or just a bunch of space-delimited filenames, e.g.:
-                gi2taxid.sh x.fa y.fa z.fa out=tid.fa tree=auto table=auto
+                gi2taxid.sh x.fa y.fa z.fa out=tid.fa tree=t table=auto
 out=<file>      Destination for renamed sequences.
 invalid=<file>  Destination for headers with no taxid.
 keepall=t       Keep sequences with no taxid in normal output.
 prefix=t        Append the taxid as a prefix to the old header, but keep
-                the old header.
+                the old header.  GFF input requires prefix=t.
 title=tid       Set the title of the new number (e.g. ncbi, taxid, tid).
 ziplevel=2      (zl) Compression level for gzip output.
-pigz=t          Spawn a pigz (parallel gzip) process for faster 
+pigz=t          Spawn a pigz (parallel gzip) process for faster
                 compression than Java.  Requires pigz to be installed.
 silva=f         Parse headers in Silva format.
 shrinknames=f   Replace multiple concatenated headers with the first.
@@ -32,7 +32,8 @@ deleteinvalid=f Delete the output file if there are any invalid headers.
 Taxonomy File Parameters:
 server=f        Use the taxonomy server instead of local files.
                 Server mode only works for accessions (like RefSeq).
-tree=           Specify a taxtree file.  On Genepool, use 'auto'.
+tree=f          Enable taxonomy-tree loading (default f; set t to load).
+treefile=auto   Select the taxonomy tree file.  A path may be used instead.
 gi=             Specify a gitable file.  On Genepool, use 'auto'.
 accession=      Specify one or more comma-delimited NCBI accession to
                 taxid files.  On Genepool, use 'auto'.
@@ -81,7 +82,7 @@ setEnv(){
 launch() {
 	CMD="java $EA $EOOM $SIMD $XMX $XMS -cp $CP tax.RenameGiToTaxid $@"
 	echo "$CMD" >&2
-	eval $CMD
+	java $EA $EOOM $SIMD $XMX $XMS -cp "$CP" tax.RenameGiToTaxid "$@"
 }
 
 resolveSymlinks

@@ -1,0 +1,43 @@
+##bbnet
+#version 1
+##java 25.0.1
+##simd false
+##simd_ff false
+##simd_bp false
+#concise
+#dense
+#density 1
+#blocksize 1
+#seed 58
+#layers 3
+#epochs 100
+#dims 10 16 1
+#CL java -XX:ActiveProcessorCount=8 -Xss2m -ea -XX:+ExitOnOutOfMemoryError -Xmx8192m -Xss2m ml.RegressionTrainer dims=10,16,1 seed=58 epochs=100 batch=8192 lr=0.003 wd=0.0001 vfraction=0 final=rslog hidden=tanh simd=f t=1 printevery=10 ow=t in=stdin.txt valin=/clusterfs/jgi/scratch/gentech/genome_analysis/Raiden/tool_rewrite_20261101/caller_protection_01/arm215/boundary.work/refit/vectors.train.0.tsv.gz out=/clusterfs/jgi/scratch/gentech/genome_analysis/Raiden/tool_rewrite_20261101/caller_protection_01/arm215/boundary.work/refit/boundary.bbnet t=1 vfraction=0 -Xss2m -Xss2m -Xmx8192m -Xms64m -ea eoom
+##fpr 999
+##fnr 999
+##err 999
+##wer 999
+##ctf -1
+#coding A48
+#zeroabsent true
+#liveedges 176
+#edges 176
+##layer 1
+C11 TANH nXWL: lVE5J 2lg3fh lh\id 2nII]J 2kfdiZ m;O5Z 2kg[2M k^d[? kLRd_ 2mX3?j
+C12 TANH o1[BW ld\b9 2mQ;e9 mBED> 2nM<@3 2lK8O` mVb@N k`dHP lSFeY kVm5@ 2mV:oO
+C13 TANH n0inT 2l:PX= k:Wkj 2lE5`4 n:TXj k?:]Z 2l\T2< kW5i\ 2jUKkP 2lVUgS mCeEC
+C14 TANH nnX6k 2ll_NY m3ngO mCKmm 2oLc`@ kl=3G 2mTi<0 2mbC3< 2mAm=U 2mYaa< 2mkdPF
+C15 TANH 2nVZJS 2lX1M2 lboU] 2lf5Xn nHL_O kd?^= 2m9Z@@ kgDfl 2k[[:g 2kFaDM mW24H
+C16 TANH o1SkV 2m3F7i oAG?V 2mN\^Y 2nS]]K 2m2\ZU 2nnZhV nXLL] mSHoK 2o00R^ o0L>G
+C17 TANH oAl5o 2mTVA< oCM18 2n5o:Y 2omOb9 2lGXVU 2o2;T2 nWJm2 mT\Qg 2noHX: o03<0
+C18 TANH 2n`3SD 2lb]=n m8JR3 2m4iIE nOO=S l51i8 2mK\H5 kGh@< 2l7DW= 2k5j0_ m\0Vo
+C19 TANH nQ?5O 2mPJQS mbID: m:?AZ 2oUO]9 mX71h 2lf4BY j`XFS 2m]?3R n:mhE 2mi[c8
+C20 TANH na6Bd lbR]6 nBLHT 2lbDeP 2nW\XH 2mTOWD 2n0bHZ n;`O5 mW7?2 2mc=Gb n6L[C
+C21 TANH 2oPN2A 2n6mFa nn;74 2leEGg nfIF: mfa=g 2ngDg3 nA>FN 2m58Kc 2mZjD0 nJeS]
+C22 TANH 2o:Ve\ 2n4o?c nY1>R 2n>:X1 naldY ld\5O 2m\kfP n:HA> 2lNRGI 2nCDY1 nQ:8L
+C23 TANH o5EC1 2nD?j[ nB9g7 m]gbo 2oc>>; mg<g7 2n8H;\ m9T<3 2n4@JG k]hfZ mmNA=
+C24 TANH 30;n:3 2m2FIf 2nnCng 2lAY^f 10Cl[X mNU@M nT0mh 2n7L7W 2mQ`DG n_iFO 2nRMgW
+C25 TANH 2nLYdG 2nT2LX m5m`^ koGcd nfiBa n8?8f 2o0SE1 2nX2m^ 2nURWn o>OU8 2o4D;g
+C26 TANH 2o]R6f nR]7O mSQF2 mV66^ oW<g2 2n:;;\ naYDY n_68d nPS2c 2o?249 o2<6D
+##layer 2
+C27 RSLOG n[5N5 mQQ9d maLJL 2m0h5H n@<2` 2mP@hZ n]9C@ o7P8> 2mY8l] nND2O n3dBI 2n^`>n 2nLKl] n[lSe o9HW@ 2nSkjl 2nTilc

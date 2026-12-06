@@ -1,0 +1,487 @@
+ReduceNcrnaModels
+=================
+
+reducencrnamodels.sh proposes a smaller consensus library, then optionally tests
+that proposal through ordinary whole-genome CallGenes. Optional serial regeneration
+then rebuilds the retained paired models while protecting support and detections.
+Use reduce=f regenerate=t to rebuild the entire supplied library without model
+reduction. Regeneration requires caller protection by default. Explicit
+callerverify=f allows a fixed-library proposal without running the caller.
+Optional graph= reuses existing support for the initial scan. The separate
+mode=restore callerverify=f reconstructs a paired proposal from saved calls.
+The tool does not tune verification cutoffs or prove a globally smallest library.
+
+Exhaustive window assay
+----------------------
+
+mode=scan scores each supplied FASTA window against every consensus with Quantum,
+without reducing, regenerating, calling genomes or exporting another library.
+For example, using your own explicitly defined input population:
+
+  bash reducencrnamodels.sh mode=scan in=windows.fa ref=consensus.fa \
+    cutoff=0.70 reportcuts=0.70,0.725,0.75 out=new_scan_directory t=8
+
+This syntax example is not a measured biological result. out= must be new and its
+parent must exist. rcomp=t is the default ONLY for scan mode: both orientations
+are scored. rcomp=f requests a supplied-orientation diagnostic. Optional hbm=
+checks that consensus names, order and sequences match the paired models; it does
+not enable HBM scoring or rescue. No discovery seed or shortlist filters the scan.
+Explicit reduction, regeneration, caller-protection and graph= options are invalid
+in this mode. Existing ordinary modes retain their previous behavior.
+
+The three outputs are:
+
+- original.support.tsv: the unchanged ORIGINAL Quantum graph format. Every
+  oriented query retains its winning model and native identity, even below cutoff.
+  cutoff controls stored supporter edges, not whether an alignment is attempted.
+- window_queries.tsv: original window ID, graph query ID, strand, best-model index
+  and exact A48-encoded best identity. With both strands, /+ and /- are appended to
+  the original ID. Appending preserves IDs already containing those suffixes.
+  With rcomp=f the query ID is unchanged and the mapping records the + strand.
+- scan.summary.tsv: one row per reportcuts threshold, reporting physical windows,
+  oriented queries, models, passing windows/fraction, pair alignments, participating
+  workers and input batches. Cutoffs include their exact native-float A48 identity.
+
+Each window passes once if either orientation's best identity meets the inclusive
+report threshold. Thus 10,000 windows searched on both strands produce 20,000
+oriented graph queries and 20,000 times the number of models alignments, while the
+acceptance denominator remains 10,000. Multiple thresholds use the same retained
+scores; no decimal rounding is applied before comparison. Worker-dependent row
+order is allowed; join by query/window ID rather than line number.
+
+A passing fraction is a false-positive rate only when the entire input population
+has independently established negative labels. Annotation absence is not a negative
+label. Positive-gene coverage, genomic-window acceptance and intact-genome caller
+precision are different measurements. The mode itself assigns none of those labels.
+The orientation-qualified graph is not interchangeable with a graph of original
+forward-only gene IDs when supplying graph= to another workflow.
+
+Requirements: Bash and java on PATH. BBTools supports Java 8 or later when built
+for that runtime; an installation compiled for a newer Java requires that version
+or later. Caller protection and regeneration also require Unix setsid with --wait
+and a kill executable supporting process-group signals. These examples were run
+with Java 25.0.1; the tool sources also passed
+Java 8 API compilation, which is not a Java 8 runtime test. Use the launchers from
+your matching BBTools installation. By default, progress and child diagnostics go
+to stderr, so stdout can be empty; the requested result files hold the results.
+
+Quick example
+-------------
+
+Run from the BBTools installation directory, using a Java runtime supported by
+that installation and its normal shell launchers. Each recipe below uses its own
+named temporary directory and stops if that directory already exists. Inspect or
+remove your previous example output before rerunning. TMPDIR, when set, chooses
+the temporary parent; otherwise it is /tmp. No variables carry between recipes.
+
+  mkdir "${TMPDIR:-/tmp}/ncrna-reduction-quick" &&
+  bash reducencrnamodels.sh in=testdata/ncrna_model_tools/genes.fa \
+    ref=resources/callgenes_6S/RF01685/consensus.fa \
+    cutoff=1 target=1 out="${TMPDIR:-/tmp}/ncrna-reduction-quick/reduced" t=2 -Xmx1g &&
+  cat "${TMPDIR:-/tmp}/ncrna-reduction-quick/reduced/summary.txt"
+
+Expected: 19 original models, one retained model, 20 genes, retained coverage 1.
+This deliberately tiny corpus contains twenty named copies of one publicly
+shipped 6S consensus. cutoff=1 requests exact identity for this demonstration;
+it is not a recommended biological cutoff. No genome protection was requested,
+so the status correctly says proposal only and false-positive rate is unmeasured.
+Input provenance and companion boundary example: testdata/ncrna_model_tools/README.md.
+
+For real resource construction, supply the full eligible annotated gene corpus.
+Using a few examples or the consensus library itself only tests the program;
+it does not measure coverage of the biological population.
+
+Proposal example with paired HBM output (also run from the installation root):
+
+  mkdir "${TMPDIR:-/tmp}/ncrna-reduction-proposal" &&
+  bash reducencrnamodels.sh in=testdata/ncrna_model_tools/genes.fa \
+    ref=resources/callgenes_6S/RF01685/consensus.fa \
+    hbm=resources/callgenes_6S/RF01685/models.hbmc.gz cutoff=0.70 target=0.98 \
+    out="${TMPDIR:-/tmp}/ncrna-reduction-proposal/reduced" t=2 -Xmx1g &&
+  cat "${TMPDIR:-/tmp}/ncrna-reduction-proposal/reduced/summary.txt"
+
+Expected: one of nineteen models retained, all twenty genes supported, and a
+paired models.hbmc.gz beside consensus.fa. The cutoff demonstrates the option;
+it has not been calibrated for a biological population.
+
+Every sense-oriented input gene is aligned to every consensus with Quantum.
+Identity at or above cutoff is support. The program repeatedly removes the
+model with the fewest uniquely supported genes, updating support counts after
+each removal. The target denominator includes originally unsupported genes.
+An unattainable target fails with the attainable and required counts.
+
+Optional maxmodelloss=N adds a second constraint: each model deletion may newly
+uncover at most N genes. The unique-support counts are updated after every drop,
+so deleting redundant models can make another model indispensable. Both this cap
+and target must pass. The value is not the model's total membership, a cumulative
+loss budget, or a measured caller-recall loss. Explicit maxmodelloss=0 permits only
+zero-loss deletions; maxmodelloss=1 permits at most one newly uncovered gene per
+drop. Omitting the option preserves the legacy target-only behavior and outputs.
+
+Optional minmodels=N stops the same greedy removal order before fewer than N
+models remain, including during a run of zero-support-loss deletions. The target
+and maxmodelloss constraints still apply and may stop reduction earlier with more
+models. N must be between zero and the supplied library count; omission or zero
+adds no count floor. This option applies only to reduction, not scan, comparison,
+restoration or fixed-library regeneration. An explicit floor is recorded as
+min_models in summary.txt. It specifies library size, not a caller-loss budget:
+measure each resulting proposal with ordinary CallGenes before comparing detection.
+Caller protection, when requested, still restores baseline winners and may increase
+the exported count. No existing caller-protection rule changes with this option.
+
+With an explicit cap, lost_queries.tsv lists genes supported on input but not by
+the exported library. Summary fields report the selected cap and final support
+loss. Caller restoration or regeneration can change final losses relative to the
+initial greedy proposal. Use a permissive target when the per-drop cap should be
+the effective stopping condition; target must still be in (0,1]. No caller
+preservation is inferred from a support-only proposal.
+
+The input FASTA identifiers must be unique within each axis. Their first
+whitespace-delimited token is the graph identifier. Headers must use printable
+ASCII. Original consensus descriptions are retained for FASTA export. If HBM
+input is supplied, its model order, names and sequences must match the consensus
+library. Output retains its dense or compact HBM codec and gzip container.
+
+Caller protection
+-----------------
+
+This complete example runs from the BBTools installation root:
+
+  mkdir "${TMPDIR:-/tmp}/ncrna-reduction-protection" &&
+  printf '%s\n' "$PWD/testdata/ncrna_model_tools/panel.fa" > "${TMPDIR:-/tmp}/ncrna-reduction-protection/genomes.txt" &&
+  bash reducencrnamodels.sh config=testdata/ncrna_model_tools/protected.config \
+    genomes="${TMPDIR:-/tmp}/ncrna-reduction-protection/genomes.txt" \
+    out="${TMPDIR:-/tmp}/ncrna-reduction-protection/protected" t=2 -Xmx1g &&
+  cat "${TMPDIR:-/tmp}/ncrna-reduction-protection/protected/summary.txt" \
+    "${TMPDIR:-/tmp}/ncrna-reduction-protection/protected/caller_results.tsv"
+
+protected.config supplies genes.fa, the shipped consensus FASTA and paired
+models.hbmc.gz, cutoff=1, target=1, family=sixs_rf01685, truthfamily=fixture,
+panel.truth.tsv, caller.config, callerheap=1g and maxcalls=4. The panel embeds each
+of the nineteen shipped consensuses between 200-base synthetic flanks. Its truth
+coordinates come from that construction, not from the caller. It is a tiny
+synthetic genome stand-in, not biological validation.
+
+Expected: the original library detects all 19 panel loci; the one-model proposal
+detects 4 and loses 15. Protection restores models and finishes with 16 models,
+19 matched, 0 unmatched and 0 missed, while retaining support for all 20 input
+genes. This illustrates why gene support alone does not protect genome calling.
+caller_results.tsv shows the intermediate loss; summary.txt describes the final
+protected result. These are specific teaching-fixture results, not accuracy claims
+for other genomes or libraries.
+
+genomes.txt contains one distinct absolute genome FASTA path per line.
+truth.tsv has five tab-separated columns: seqid, family, start, stop, strand.
+Coordinates are one-based inclusive; strands are + or -. The optional header
+starts with seqid and family. Contig identifiers must identify the intended
+contigs across the complete evaluation panel.
+
+family is the caller's registered key. truthfamily is the exact reference-table
+label; these need not be spelled alike. For example, sam1 emits SAM-I calls
+while the reference table can use RF00162.
+
+caller.config contains ordinary scientific CallGenes options, including family
+activation, fixed verification cutoffs and unchanged seed resources. The reducer
+owns genome inputs, GFF outputs and thread/heap budgets; do not put I/O aliases,
+sampling limits, output diagnostics or JVM flags in this configuration.
+
+The original library is called first. References detected by that baseline are
+protected. Calls and references match one-to-one on contig, strand and overlap
+of at least half the shorter span. The reduced library is then called against
+the same genomes and truth. Each lost reference restores its original winning
+model, with all additions made as one batch before another complete caller pass.
+An added model is never assumed to rescue a locus without that subsequent call.
+Matching prioritizes protected references before extending to maximum total
+matches, so reordering identical calls does not invent an avoidable loss.
+
+If no model can be added, or maxcalls is exhausted before a reduced set passes,
+the program exports the original library and explains why. maxcalls includes
+the baseline. Without both genomes and truth, the result is explicitly only a
+proposal. A zero-match baseline fails rather than claiming vacuous protection.
+
+Protection currently supports only families accepted by CallGenes' dynamic
+paired-model overrides: rnasep, tmrna, srp_small, srp_large, sixs_rf00013,
+sixs_rf01685, fmn, tpp, sam1, cobalamin_rf00174, cobalamin_rf01482, cobalamin_rf01689,
+r58 (5.8S) and lsu (eukaryotic LSU). Fixed rRNA and tRNA paths are not supported
+through that interface. Proposal generation has no caller-specific restriction.
+
+caller_results.tsv labels its counts matched, unmatched_calls, missed_references,
+exact_5prime, exact_3prime and both_ends_exact. Regeneration's caller tables use
+matched, unmatched, missed, exact_5prime, exact_3prime and both_exact for the same
+measurements; neither table adjudicates unmatched calls biologically.
+
+One child caller runs at a time. callerheap is additional to the parent JVM's
+heap. The child launcher uses its installation's own classpath; assertions, SIMD
+and an explicit stack setting follow the parent. Child stdout and stderr inherit
+the parent's streams. An interrupted wait terminates the owned Unix process group,
+including descendants in that group, and joins the child and any input feeder
+before returning with interruption preserved. A JVM shutdown hook attempts the
+same group cleanup. Uncatchable SIGKILL or a JVM crash cannot run that hook and
+can leave descendants running.
+
+Regenerating a fixed library
+---------------------------
+
+Run from the installation root. This example retains all nineteen supplied models,
+including models with no assigned genes, and verifies them through CallGenes:
+
+  mkdir "${TMPDIR:-/tmp}/ncrna-fixed-protected" &&
+  printf '%s\n' "$PWD/testdata/ncrna_model_tools/panel.fa" > "${TMPDIR:-/tmp}/ncrna-fixed-protected/genomes.txt" &&
+  bash reducencrnamodels.sh config=testdata/ncrna_model_tools/protected.config \
+    genomes="${TMPDIR:-/tmp}/ncrna-fixed-protected/genomes.txt" reduce=f regenerate=t \
+    consensusconfig=testdata/ncrna_model_tools/consensus.config \
+    out="${TMPDIR:-/tmp}/ncrna-fixed-protected/regenerated" t=2 -Xmx1g &&
+  cat "${TMPDIR:-/tmp}/ncrna-fixed-protected/regenerated/caller_results.tsv" \
+    "${TMPDIR:-/tmp}/ncrna-fixed-protected/regenerated/regeneration/exported.caller.tsv"
+
+All nineteen models remain in their original order, and all twenty teaching
+genes must retain support. Unpopulated models keep their original consensus/HBM
+pairs. target= does not select or remove models in this mode; coverage_target is NA.
+reduce=f requires regenerate=t, paired hbm= and consensusconfig=. The default
+callerverify=t also requires the complete caller-protection inputs.
+
+This route makes one initial call with the original library, then calls the
+regenerated proposal. It does not spend a second initial call on an unchanged
+subset. maxcalls=1 is sufficient for its initial baseline; maxregencalls controls
+the later regeneration calls. The final paired library must retain both corpus
+support and baseline-detected reference loci or fall back to the original pairs.
+Neither route changes the default reduce=t behavior.
+
+Explicit caller-free proposal
+----------------------------
+
+Caller verification is recommended. To rebuild a fixed library using corpus
+support alone, explicitly set callerverify=f and omit genomes, truth, family,
+truthfamily and callerconfig. This option is rejected with reduction or without
+regeneration; it never silently disables verification for another workflow.
+Run this complete example from the installation root:
+
+  mkdir "${TMPDIR:-/tmp}/ncrna-fixed-unverified" &&
+  bash reducencrnamodels.sh in=testdata/ncrna_model_tools/genes.fa \
+    ref=resources/callgenes_6S/RF01685/consensus.fa \
+    hbm=resources/callgenes_6S/RF01685/models.hbmc.gz cutoff=1 \
+    reduce=f regenerate=t callerverify=f \
+    consensusconfig=testdata/ncrna_model_tools/consensus.config \
+    out="${TMPDIR:-/tmp}/ncrna-fixed-unverified/regenerated" t=2 -Xmx1g &&
+  cat "${TMPDIR:-/tmp}/ncrna-fixed-unverified/regenerated/summary.txt"
+
+All nineteen models remain, with all twenty teaching genes supported. Corpus
+support loss still restores the original library. Both summaries and diagnostics
+label the result "not caller-verified". No caller runs, GFFs or caller-result
+tables are produced. Verify this proposal with CallGenes before using it as a
+replacement library; retained gene support does not establish genome detections.
+
+Reusing saved support
+---------------------
+
+Supply graph= with the same gene FASTA, ordered consensus library and cutoff that
+produced it. Both ORIGINAL and REDUCED version-2 graphs are accepted, including
+unsupported NONE/NA rows. The input must contain exactly the graph's unique gene
+IDs; order may differ. Model order and the native float cutoff must match exactly.
+These checks do not establish that a same-named sequence has unchanged bases.
+Use a graph made from the actual supplied sequence versions.
+
+This complete example makes one graph, then reuses it with no initial alignments:
+
+  mkdir "${TMPDIR:-/tmp}/ncrna-saved-support" &&
+  bash reducencrnamodels.sh in=testdata/ncrna_model_tools/genes.fa \
+    ref=resources/callgenes_6S/RF01685/consensus.fa cutoff=1 target=1 \
+    out="${TMPDIR:-/tmp}/ncrna-saved-support/fresh" t=2 -Xmx1g &&
+  bash reducencrnamodels.sh in=testdata/ncrna_model_tools/genes.fa \
+    ref=resources/callgenes_6S/RF01685/consensus.fa cutoff=1 target=1 \
+    graph="${TMPDIR:-/tmp}/ncrna-saved-support/fresh/original.support.tsv" \
+    out="${TMPDIR:-/tmp}/ncrna-saved-support/reused" t=2 -Xmx1g &&
+  cmp "${TMPDIR:-/tmp}/ncrna-saved-support/fresh/consensus.fa" \
+    "${TMPDIR:-/tmp}/ncrna-saved-support/reused/consensus.fa" &&
+  cmp "${TMPDIR:-/tmp}/ncrna-saved-support/fresh/members.tsv" \
+    "${TMPDIR:-/tmp}/ncrna-saved-support/reused/members.tsv"
+
+The reused run reports initial_pair_alignments=0 and states that no fresh
+alignments were performed for the initial scan. input_batches and active_workers
+count that alignment scan, so they are zero when graph= supplies its result.
+Regeneration's later member/final scans still perform and report real alignments.
+No fresh caller verification is replaced by graph=; callerverify defaults remain.
+
+Comparing saved calls without changing models
+--------------------------------------------
+
+Use mode=compare for two existing caller GFFs from the same genome panel and
+reference population. It does not need the libraries that produced those calls:
+
+  bash reducencrnamodels.sh mode=compare baseline=before.gff calls=after.gff \
+    truth=truth.tsv family=TPP truthfamily=RF00059 out=saved_comparison
+
+Replace the filenames with your own saved inputs. family= is the exact emitted
+GFF family label; truthfamily= selects the exact label in the five-column truth
+table described above. The same GFF may be supplied twice for a self-comparison.
+out= must be fresh. No caller, sequence alignment, restoration or training runs;
+no model resources are read or exported. Explicit options for other modes,
+including callerverify, are rejected. Existing modes and defaults are unchanged.
+
+This reuses the reducer's one-to-one HALF_SHORTER matcher: same contig and strand,
+overlap at least half the shorter span, with baseline-detected references
+prioritized before maximizing total matches. It is NOT reciprocal-half overlap;
+keep results from those rules separate. Input contig identifiers must identify
+the intended contigs across the complete panel. Matching ties retain the existing
+native assignment behavior, not a claim about which biological copy is correct.
+
+half_shorter.summary.tsv explicitly labels the rule and contains baseline and
+candidate rows: TP, unmatched calls (fp), FN, apparent precision/recall, exact
+5-prime/3-prime/both ends, reference losses/gains and both-exact count change.
+No uncertain-reference exclusion or independent FP adjudication is performed.
+half_shorter.transitions.tsv retains every reference, including misses, with the
+before/after coordinates, signed transcription-oriented end errors, detection
+transition and both-exact transition. Negative offsets are upstream at either
+end. Equal TP totals can hide individual losses and gains; inspect those columns.
+These reports evaluate supplied calls and do not certify an unexecuted library.
+
+Restoring pairs from saved calls
+-------------------------------
+
+For existing original and regenerated libraries with identical model identities
+and order, use their saved full-genome GFFs to propose paired restorations:
+
+  bash reducencrnamodels.sh mode=restore callerverify=f \
+    ref=original.fa hbm=original.hbmc \
+    candidate=regenerated.fa candidatehbm=regenerated.hbmc \
+    baseline=original.calls.gff calls=regenerated.calls.gff \
+    truth=truth.tsv family=SAM-I truthfamily=RF00162 out=restored_library
+
+This is an input template: replace the filenames with your own complete inputs.
+ref/hbm identify the original paired library; candidate/candidatehbm identify the
+library used for calls=. baseline= must describe calls from ref/hbm on the same
+genome panel and policy. In this mode family= is the exact emitted GFF label,
+such as SAM-I, while truthfamily= selects the reference-table label. Model IDs
+must be unique and every baseline call's model must exist in the original library.
+
+Every reference detected by the baseline but missing in the supplied candidate
+calls restores its baseline winner's complete FASTA/HBM pair. Shared winners are
+restored once. Other pairs, their descriptions and count arrays remain current.
+If losses remain but all winning pairs are already original, the tool reports
+no progress and does not export another purportedly useful proposal.
+
+This mode does not launch CallGenes or rebuild a consensus. callerverify still
+defaults to t; explicitly choosing callerverify=f is required. The summary and
+diagnostics label the output not caller-verified. summary.tsv grades the supplied
+calls, not the unrun proposal. Run ordinary CallGenes on the proposed library
+before deciding whether its restoration recovered detections. Rejecting live
+genome/caller configuration or regeneration options prevents mixing workflows.
+
+Output contains consensus.fa, paired models preserving the candidate HBM codec
+and compression, lost.tsv, and summary.tsv. Optional in=genes.fa
+graph=original.support.tsv cutoff=... requests one final support scan only when
+the supplied calls have zero baseline losses. It adds support.tsv,
+support.changes.tsv and support.summary.tsv. That report compares named genes:
+one lost gene and one gained gene are not retention merely because totals agree.
+It does not alter the proposal or establish caller accuracy. No support check is
+performed when the supplied calls still lose baseline detections.
+
+Regeneration after reduction
+----------------------------
+
+Run this complete recipe from the installation root, independently of the
+protection example above. It performs protection before regeneration:
+
+  mkdir "${TMPDIR:-/tmp}/ncrna-reduction-regeneration" &&
+  printf '%s\n' "$PWD/testdata/ncrna_model_tools/panel.fa" > "${TMPDIR:-/tmp}/ncrna-reduction-regeneration/genomes.txt" &&
+  bash reducencrnamodels.sh config=testdata/ncrna_model_tools/protected.config \
+    genomes="${TMPDIR:-/tmp}/ncrna-reduction-regeneration/genomes.txt" \
+    out="${TMPDIR:-/tmp}/ncrna-reduction-regeneration/regenerated" regenerate=t \
+    consensusconfig=testdata/ncrna_model_tools/consensus.config t=2 -Xmx1g &&
+  cat "${TMPDIR:-/tmp}/ncrna-reduction-regeneration/regenerated/regeneration/summary.tsv" \
+    "${TMPDIR:-/tmp}/ncrna-reduction-regeneration/regenerated/regeneration/exported.caller.tsv"
+
+Expected: 16 models remain, one populated model is regenerated, and the other
+15 have no assigned members in this deliberately repetitive teaching corpus.
+All 20 initially supported genes remain supported. The final caller still has
+19 matched, 0 unmatched and 0 missed loci, with all 19 exact at both ends; no
+caller restoration is needed after regeneration. The status reports that both
+caller and corpus retention passed. The example does not promise a boundary gain.
+
+The supplied consensus.config contains the literal recipe below.
+The recipe accepts passes, minid (or minidentity), endtrim (or endtrimfrac),
+stochastic and stochasticseed. For example:
+
+  passes=2
+  minid=0.3
+  endtrim=0
+  stochastic=f
+
+The public consensus builder processes one model's current members at a time.
+The stage fixes one group, no clustering/recruitment/pruning, and one builder
+thread. consensusheap=1g sets that child's heap; alignment still uses t workers.
+Gene identifiers must not encode tRNA anticodon groups. Both regeneration routes
+require paired models. Regeneration after reduction always requires complete
+caller-protection inputs; fixed-library regeneration requires them by default.
+Only the explicit callerverify=f fixed-library option skips regeneration's caller
+protection. The separate saved-call restoration mode also requires explicit f.
+
+A candidate is accepted only if all its current members still have a supporting
+model after competitive reassignment. Acceptance changes the complete pair and
+its assignments together; rejection changes neither. After visiting every model
+once, a whole-corpus pass resolves migrations. Model names, order and count stay
+fixed. The original pre-shrink graph stays untouched.
+
+The selected library's verified caller matching is reused as the baseline.
+maxregencalls=5 counts only NEW calls after regeneration, separately from maxcalls.
+Lost references restore each distinct baseline winner's pre-regeneration FASTA
+header, sequence and HBM counts. Each changed proposal gets a new ordinary caller
+pass. Exhaustion or no progress produces a reported baseline fallback, never an
+unverified final proposal. A final named-gene comparison must retain every gene
+supported by the selected library on entry to regeneration; equal totals are
+insufficient. This population is distinct from greedy target coverage against
+the original full corpus.
+
+The regeneration directory retains per-model decisions, gene assignments before
+and after the final pass, caller transitions and a summary. final.assignments.tsv
+and exported.caller.tsv live inside regenerated/regeneration/ in this example;
+they describe the library exported at regenerated/, including baseline fallback.
+candidate.assignments.tsv and caller_results.tsv retain trial evidence.
+Caller tables report
+matched, unmatched, missed, exact 5-prime, exact 3-prime and both-exact counts on
+the same strand-aware matching. Counts from a rejected trial remain diagnostic;
+the reported fallback exports the verified pre-regeneration baseline at top level.
+These engineering checks do not adjudicate unmatched calls biologically or imply
+independent holdout performance.
+
+Output files
+------------
+
+out must be a fresh directory beneath an existing parent. It contains:
+
+  consensus.fa              Retained consensus records.
+  models.hbm or models.hbmc  Optional paired HBM subset, optionally .gz.
+  original.support.tsv      Every original query on the original model axis.
+  members.tsv               Every original query on the retained model axis.
+  summary.txt               Coverage, model counts, scan work and result status.
+
+Protected runs also retain executed caller configurations, complete GFFs,
+caller_results.tsv and per-reference lost.tsv tables. Unmatched calls are
+reported against the supplied truth; they are not independently adjudicated FPs.
+The false-positive rate remains UNMEASURED without a defined negative population.
+These outputs are a model library, not a complete installable family directory.
+
+Shared support graph
+--------------------
+
+Both graphs use version 2 with named model axes, explicit ORIGINAL/REDUCED scope,
+the Quantum aligner label, cutoff and query count. Data columns are query_id,
+best_model_index, best_identity_a48 and supporters. Scored supporters use
+comma-separated modelIndex:A48Identity pairs. Only the first colon separates
+the index from its score; later colons can be A48 digits. A dot means no support.
+
+ORIGINAL best is the best of all original models, including below-cutoff winners.
+REDUCED best is the best retained supporter, or NONE/NA when none remains. No
+additional alignment pass invents a below-cutoff reduced winner. Reduced indices
+refer to the exported library. Boundary-training coverage groups must use the
+ORIGINAL graph and original library, not the reduced graph.
+For fixed-library regeneration, REDUCED still denotes this exported-model graph;
+its model count is unchanged and no subset-selection step was performed.
+
+A48 preserves native float bits in graph data. Human-readable numeric summaries
+use fixed decimals. No file hashes or process receipts are
+part of the tool. Quantum's current implementation allocates its DP buffers per
+alignment; the support engine uses that public implementation without forking it.
+pair_alignments counts work in that support engine, split into initial and
+regeneration counts. The consensus builder and ordinary caller print their own
+work diagnostics; they are not included in this support-engine counter.

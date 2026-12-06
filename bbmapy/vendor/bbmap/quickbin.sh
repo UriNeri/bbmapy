@@ -55,6 +55,11 @@ Size parameters:
 mincluster=50k  (mcs) Minimum output cluster size in base pairs; smaller
                 clusters will share a residual file if chaff=t.
 mincontig=100   Don't load contigs smaller than this; reduces memory usage.
+maxnrate=0.75   Discard contigs where more than this fraction of the bases are
+                undefined (N), and thus carry too little signal to bin.
+                Contigs with fewer valid tetramers than half of mincontig are
+                also discarded.  Real assemblies contain no such contigs, but
+                shredded synthetic references (e.g. CAMI) can.
 minseed=2500    Minimum contig length to create a new cluster; reducing this
                 can increase speed dramatically for large metagenomes,
                 increase sensitivity for small contigs, and slightly increase
@@ -75,12 +80,64 @@ normal          Default stringency is 'normal'.  All settings, in order of
                 add that flag without an = sign.  Acceptable shorthand is
                 xs,hs,us,vs,s,n,l,vl,ul,hl,xl. Plus y,z,i for extreme values.
 strictness=1.0  Stringency can alternatively be set finely with this flag,
-                where normal=1.0, xs=0.6, s=0.9, l=1.1, and xl=1.5.
+                where normal=1.0, xs=0.6, s=0.9, l=1.125, and xl=1.5.
                 Lower is stricter; this is an unbounded cutoff multiplier.
 
 Depth parameters:
 flat            Ignore depth; may still be used with bam files for e.g. MDA.
                 Required flag if there is no coverage information.
+autocondense=f  Condense correlated samples into logical samples at load time
+                by summing their depth columns (same machinery as CovMaker
+                condense=auto).  Correlated libraries (technical replicates,
+                resequenced samples) otherwise inflate coverage evidence and
+                loosen cutoffs.  autocondense=N condenses to exactly N.
+condensetarget=auto  Target logical sample count for autocondense;
+                'auto' estimates it from depth correlations.
+gapratio=3.0    For autocondense target estimation: stop merging when the
+                next merge distance exceeds this ratio times the previous.
+alwaysmerge=0.95  Samples correlated above this always condense together.
+nevermerge=0.70   Samples correlated below this never condense.
+sampleestimator=legacy  'cluster' estimates the effective sample count
+                (which sets cutoff stringency) from depth correlation
+                clustering instead of the distinct-log-bin heuristic.
+covlr=f         Coverage likelihood-ratio triage veto: reject a merge when a
+                calibrated length-aware statistical test (see CovLR.java,
+                math adapted with citation from NeLLi-team/warpbin) says the
+                depth profiles are confidently from different genomes.
+                Assumes independent samples - combine with autocondense=t
+                if samples may be correlated.
+covlrheur=f     Also scale the heuristic merge score by the coverage LR.
+covlrreplace=f  With covlr=t, use the LR INSTEAD OF the hand depth-ratio,
+                covariance, and product cutoffs (their threshold comparisons
+                are skipped; the values still feed the merge score and nets).
+depthoracle=legacy  Depth decision mode: 'legacy' is the original cutoffs
+                (bitwise-identical old behavior), 'lr' substitutes the
+                coverage LR for them (same as covlr=t covlrreplace=t), and
+                'fused' combines depth ratio, covariance, and the LR into
+                one calibrated log-odds score thresholded once (weights
+                depend on sample count; experimental, under tuning).
+fusedthresh=0   Acceptance threshold for depthoracle=fused, in log-odds
+                units; higher is more conservative with merges.  Scales
+                with stringency like the covlr gate.
+fusedskipproduct=f  With depthoracle=fused, drop the downstream product
+                (composition x depth) veto exactly as 'lr' mode does, so
+                the fused gate is the only depth check.  Experimental.
+covlrmratio=1   Term multipliers for the fused score (on ln(depthRatio),
+covlrmcov=1     covariance, and the coverage LR respectively).  Default 1
+covlrmlr=1      reproduces the fitted fusion; for tuning the constants.
+depthvectors=<file>  Training only: emit sampled raw depth predictors with
+                ground-truth labels (requires tid-labeled contigs) for
+                fitting the fused mode's constants.  Emitted before any
+                depth veto; generate corpora with a non-legacy depthoracle
+                so early ratio cutoffs don't bias the sample.
+dvprob=0.2      Per-comparison emission probability for depthvectors.
+covlrthresh=-3.0  Veto threshold in nats at normal stringency; lower values
+                veto less.  Scales with stringency and edge support.
+covlrslope=8.0  Stringency-scaling slope for covlrthresh, in nats per
+                natural-log unit of stringency.
+covlrk=350      Read-sampling noise constant of the LR model.
+covlrsigma=0.12 Relative biological depth dispersion of the LR model.
+covlrdet=0.5    Depth below which a sample counts as absent.
 
 Taxonomy parameters
 clade=t         Use QuickClade to determine taxonomy of output bins.  Fast.
@@ -97,11 +154,36 @@ cutoff=0.52     Neural network output threshold; higher increases specificity,
                 moderates other stringency settings, so increasing it would
                 make 'strict' mode stricter.
 
+Training vector parameters:
+These emit feature vectors for the contig pairs QuickBin actually compared,
+for use as neural network training data.  Contig headers must contain
+labels such as 'tid_1234' so pairs can be scored as same-taxon or not.
+vectorout=<file>  Destination for feature vectors.  Nothing is emitted
+                unless this is set; the emit flags below have no effect
+                on their own.
+emitTP=t        Emit vectors for same-taxon pairs that were merged.
+emitFP=t        Emit vectors for different-taxon pairs that were merged.
+emitFN=t        Emit vectors for same-taxon pairs that were not merged.
+emitTN=t        Emit vectors for different-taxon pairs that were not
+                merged.  Note: these currently follow emitFP instead.
+minEmitSize=0   Ignore pairs whose smaller contig is below this length.
+maxEmitSize=2g  Ignore pairs whose smaller contig is above this length.
+negativeEmitProb=1  Emit different-taxon pairs at this rate, to reduce
+                the fraction of negative examples.
+banbadmerges=f  Veto merges that would create an impure cluster, so
+                emitted labels stay reliable.  Merges are still chosen
+                normally, so the vectors reflect real binning behavior;
+                this is the flag to use when generating training data.
+perfectoracle=f Decide every merge from the labels instead of by
+                comparison.  This is a diagnostic, not a training mode:
+                it measures how well the rest of the pipeline performs
+                given hypothetically perfect merge decisions.
+
 Edge-processing parameters:
 e1=0            Edge-first clustering passes; may increase speed
                 at the cost of purity.
-e2=4            Later edge-based clustering passes.
-maxEdges=3      Follow up to this many edges per contig.
+e2=5            Later edge-based clustering passes.
+maxEdges=2      Follow up to this many edges per contig.
 minmapq=20      When loading sam files, do not make edges from reads
                 with map lower than this.  Setting it to 0 will allow
                 ambigiously-mapped reads and may improve completeness.
@@ -113,7 +195,7 @@ edgeStringency1=0.25  Stringency for edge-first clustering;
 edgeStringency2=1.1    Stringency for later edge-based clustering.
 minEdgeWeight=2       Ignore edges made from fewer read pairs.
 minEdgeRatio=0.4      Ignore edges under this fraction of max edge weight.
-goodEdgeMult=1.4      Merge stringency multiplier for contigs joined by
+goodEdgeMult=1.35     Merge stringency multiplier for contigs joined by
                       an edge; lower is more stringent.
 
 Quantization parameters:
@@ -186,7 +268,7 @@ setEnv(){
 launch() {
 	CMD="java $EA $EOOM $SIMD $PROXY $XMX $XMS -cp $CP bin.QuickBin $@"
 	echo "$CMD" >&2
-	eval $CMD
+	java $EA $EOOM $SIMD $PROXY $XMX $XMS -cp "$CP" bin.QuickBin "$@"
 }
 
 resolveSymlinks

@@ -3,7 +3,7 @@
 usage(){
 echo "
 Written by Brian Bushnell
-Last modified June 3, 2026
+Last modified August 3, 2026
 
 Description:  Assigns taxonomy to query sequences by comparing kmer
 frequencies to those in a reference database.  Developed for taxonomic
@@ -34,16 +34,22 @@ in=<file,file>  Query files or directories.  Loose file or directory names are
 ref=<file,file> Reference files; the current default is:
                 refseqA48_with_ribo.spectra.gz
                 It is plaintext, human-readable, and pretty small.
+                This file must be in the resources/ subdirectory of
+                the BBTools installation.  The DDL sketch file (e.g.
+                refseqSketchDDL_k25e5b4096.tsv.gz) is also auto-discovered
+                from the same directory.
 out=stdout      Set to a file to redirect output.  Only the query results will
                 be written here; progress messages will still go to stderr.
 server          Use this flag to send kmer spectra to a remote server if you do not
                 have a local database.
 
 Presets (override individual settings; can be further overridden by later flags):
-fast            records=1, buffer=1, callssu=f, sketch=f.  Fastest mode.
-medium          records=5, buffer=20, callssu=t, sketch=t.  Default behavior.
-slow            records=10, buffer=50, callssu=t, sketch=t, index=t.
-                Automatically increases memory to 12g unless -Xmx is explicit.
+fast            (alias: quick) records=1, buffer=1, callssu=f, sketch=f.
+                Fastest mode; uses 4g memory.
+medium          (alias: normal) records=5, buffer=20, callssu=t, sketch=t.
+slow            (alias: sensitive) records=10, buffer=50, callssu=t, sketch=t,
+                index=t.  THE DEFAULT.  Uses 8g memory (32g with 32k sketches)
+                unless -Xmx is explicit.
 
 Basic Parameters:
 percontig       Run one query per contig instead of per file.
@@ -60,6 +66,20 @@ steps=6         Only search up to this many GC intervals (of 0.01) away from
                 the query GC.
 callssu=t       Call 16S and 18S for alignment to reference SSU.  Slightly
                 slower.  Affects top hit ordering.
+useranking=t    Use the neural-network ranker to reorder results (default: on
+                when a DDL sketch database is loaded).  The ranking net
+                improves species-level accuracy by 3-9% over the heuristic
+                composite score.  Disabled in fast mode (no DDL data).
+                Set useranking=f to use the heuristic composite ordering.
+confidence=t    Use the neural-network confidence model to estimate, per hit,
+                the probability that the assignment is correct at each
+                taxonomic level (the ConfLevel and Confidence output columns).
+                On by default when a confidence.bbnets.gz bundle is present;
+                slow/sensitive mode additionally uses the ranking-aware net
+                (confidence49.bbnets.gz) when available.  Set confidence=f to
+                disable it: ConfLevel reads 'None' and the Confidence column is
+                left empty, rather than reporting a value.  useconfidence= is
+                an alias.
 server=f        Send spectra to server instead of using a local reference.
                 Enabled automatically if there is no local reference.
 composition=    Output a taxonomy composition report to this file.  Shows
@@ -103,13 +123,17 @@ sketch=t        Enable sketch-based matching using DDL (DynamicDemiLog)
                 refseqSketchDDL_k25e5b4096.tsv.gz).  Also builds a DDL
                 from each query for comparison.  ddl=t is an alias.
 sketchfile=     Path to a specific DDL sketch file.  Overrides the default.
-                ddlfile= and sketchref= are aliases.
+                ddlfile= and sketchref= are aliases.  The bare flags 32k and 4k
+                are shortcuts for sketchfile=32k and sketchfile=4k.
 sketchindex=f   Build an index from DDL sketches; this allows hits by 25-mer
                 matching, orthogonal to the clade index, allowing LCA
                 (lowest common ancestor) calculation.  Implies sketch=t.
 minsketchhits=5 Minimum matching DDL buckets to report a sketch hit.
 ddlk=25         K-mer length for DDL sketches.
 ddlbuckets=4096 Number of buckets in DDL sketches.
+blacklist=auto  DDL kmer blacklist applied to query sketches (common kmers are
+                skipped).  auto = the bundled genomic blacklist (soft, ~6k kmers); set a file path to
+                use a specific blacklist, or blacklist=f to disable.
 
 Threading Parameters:
 loadthreads=auto  Number of threads for parsing reference spectra.
@@ -186,18 +210,24 @@ setEnv(){
 	. "$DIR/javasetup.sh"
 	. "$DIR/memdetect.sh"
 
-	# Detect slow/index mode for RAM sizing
-	local DEFAULTXMX="4g"
-	local DEFAULTXMS="4g"
+	# Default mode is 'slow' (sketch index on) -> size RAM for it; 'fast' drops to 4g.
+	local DEFAULTXMX="8g"
+	local DEFAULTXMS="8g"
 	local EXPLICIT_XMX=false
+	local USE_32K=false
 	for arg in "$@"; do
 		case "$arg" in
-			slow|sensitive) DEFAULTXMX="12g"; DEFAULTXMS="12g" ;;
-			index|index=t|index=true|sketchindex|sketchindex=t|sketchindex=true)
-				DEFAULTXMX="12g"; DEFAULTXMS="12g" ;;
+			fast|quick) DEFAULTXMX="4g"; DEFAULTXMS="4g" ;;
+			slow|sensitive|index|index=t|index=true|sketchindex|sketchindex=t|sketchindex=true)
+				DEFAULTXMX="8g"; DEFAULTXMS="8g" ;;
+			32k|sketchfile=32k|sketchfile=*b32768*|ddlfile=32k|sketchref=32k)
+				USE_32K=true ;;
 			-Xmx*|--xmx=*) EXPLICIT_XMX=true ;;
 		esac
 	done
+	if [ "$USE_32K" = true ] && [ "$EXPLICIT_XMX" = false ]; then
+		DEFAULTXMX="32g"; DEFAULTXMS="32g"
+	fi
 	if [ "$EXPLICIT_XMX" = true ]; then
 		parseJavaArgs "--mode=fixed" "$@"
 	else
@@ -209,7 +239,7 @@ setEnv(){
 launch() {
 	CMD="java $EA $EOOM $SIMD $PROXY $XMX $XMS -cp $CP clade.CladeSearcher $@"
 	echo "$CMD" >&2
-	eval $CMD
+	java $EA $EOOM $SIMD $PROXY $XMX $XMS -cp "$CP" clade.CladeSearcher "$@"
 }
 
 resolveSymlinks

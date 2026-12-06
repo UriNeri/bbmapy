@@ -14,14 +14,14 @@ every add to capture behavior while 'parked' at a given cardinality.
 Usage:  lowcomplexcalibrate.sh card=5000 ddls=128 type=dll3
 
 Estimator types (type= or loglogtype=):
-  ddl, ddl2, ddl8, dll2, dll3, dll3v2, dll4, dll4m, bdll3, ll6, udll6,
+  ddl, ddl2, ddl8, dll2, dll3, dll4, dll4m, bdll3, ll6, udll6,
   pll16c, htb, htc, ull8, ertl  (see ddlcalibrate.sh for descriptions)
 
 Parameters:
 card=5000       Maximum true cardinality (number of unique values).
 ddls=128        Number of estimator instances with varied seeds.
-buckets=2048    Buckets per estimator. Must be a multiple of 256.
-iter=0          Iterations as a multiplier of cardinality. 0=stop on saturation.
+buckets=2048    Buckets per estimator; rounded up to a power of 2.
+iter=4          Iterations as a multiplier of cardinality. 0=stop on saturation.
 threads=4       Number of parallel threads.
 seed=1          Master seed for value array and estimator seeds.
 reportfrac=0.01 Reporting fraction for cardinality checkpoints.
@@ -73,7 +73,7 @@ setEnv(){
 launch() {
 	CMD="java $EA $EOOM $SIMD $XMX $XMS -cp $CP cardinality.LowComplexityCalibrationDriver $@"
 	echo "$CMD" >&2
-	eval $CMD
+	java $EA $EOOM $SIMD $XMX $XMS -cp "$CP" cardinality.LowComplexityCalibrationDriver "$@"
 }
 
 resolveSymlinks
