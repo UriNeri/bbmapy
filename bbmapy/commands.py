@@ -8,17 +8,18 @@ def addadapters(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str
 
     Help message:
     Written by Brian Bushnell
-Last modified February 17, 2015
+Last modified November 16, 2026
 
 ***DEPRECATED***
 
-Description:  Randomly adds adapters to a file, or grades a trimmed file.
+Description:  Generates adapter-contaminated reads without using insert size.
+The optional grade mode compares surviving read lengths with header annotations.
 The input is a set of reads, paired or unpaired.
 The output is those same reads with adapter sequence replacing some of the bases in some reads.
-For paired reads, adapters are located in the same position in read1 and read2.
-This is designed for benchmarking adapter-trimming software, and evaluating methodology.
-randomreads.sh is better for paired reads, though, as it actually adds adapters at the correct location,
-so that overlap may be used for adapter detection.
+By default, paired reads use the same replacement position, independently of insert size.
+The generated data can be used to benchmark adapter-trimming software.
+Use randomreads.sh when paired adapter placement must respect insert size,
+allowing overlap-based adapter detection.
 
 Usage:  addadapters.sh in_file=<file> in2=<file2> out=<outfile> out2=<outfile2> adapters=<file>
 
@@ -26,20 +27,24 @@ in2 and out2 are for paired reads and are optional.
 If input is paired and there is only one output file, it will be written interleaved.
 
 Parameters:
- ow=f                (overwrite) Overwrites files that already exist.
+ow=t                (overwrite) Overwrites files that already exist.
 int=f               (interleaved) Determines whether INPUT file is considered interleaved.
 qin_file=auto            ASCII offset for input quality.  May be 33 (Sanger), 64 (Illumina), or auto.
 qout=auto           ASCII offset for output quality.  May be 33 (Sanger), 64 (Illumina), or auto (same as input).
-add                 Add adapters to input files.  Default mode.
-grade               Evaluate trimmed input files.
+mode=add            Add adapters to input files.  Default mode.
+mode=grade          Compare trimmed-read lengths with their recorded expected lengths.
 adapters=<file>     Fasta file of adapter sequences.
 literal=<sequence>  Comma-delimited list of adapter sequences.
-left                Adapters are on the left (3') end of the read.
-right               Adapters are on the right (5') end of the read.  Default mode.
+left=f              Put adapters on the left (5') end of the read.
+right=t             Put adapters on the right (3') end of the read.  Default mode.
+end=right           Select right/3prime or left/5prime.
 adderrors=t         Add errors to adapters based on the quality scores.
-addpaired=t         Add adapters to the same location for read 1 and read 2.
+addpaired=t         Use the same replacement position for both mates, ignoring insert size.
 arc=f               Add reverse-complemented adapters as well as forward.
 rate=0.5            Add adapters to this fraction of reads.
+minlen=1            Minimum expected remainder for validity statistics, not an output filter.
+parsecustom=f       Enable generic SYN_ input parsing; explicit t requires valid SYN_ names.
+                    Grade mode decodes length annotations locally with the default f.
 
 Please contact Brian Bushnell at bbushnell@lbl.gov if you encounter any problems.
 For documentation and the latest version, visit: https://bbmap.org
@@ -145,7 +150,12 @@ ziplevel=2      (zl) Set to 1 (lowest) through 9 (max) to change compression
                 level; lower compression is faster.
 
 Processing parameters:
-rate=0.0        0.1 will expand by 10%; -0.1 will shrink by 10%.
+rate=<float>    Required finite nonzero rate, at least -1.
+                0.1 expands by 10%; -0.1 shrinks by 10%.
+                -1 removes each defined run exactly; values above 1 are allowed.
+                Other adjustments use float multiplication and truncate toward zero.
+                Undefined runs are unchanged. Adjustments that erase prior runs or
+                exceed builder capacity are rejected.
 
 Java Parameters:
 -Xmx            This will set Java's memory usage, overriding autodetection.
@@ -656,45 +666,6 @@ For documentation and the latest version, visit: https://bbmap.org
     args = _pack_args(kwargs)
     return _run_command("balancevectors.sh", args, capture_output)
 
-def bamlinestreamer(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str, str]]:
-    """
-    Wrapper for bamlinestreamer.sh
-
-    Help message:
-    Written by Chloe
-Last modified October 18, 2025
-
-Description:  Converts BAM (Binary Alignment/Map) files to SAM 
-(Sequence Alignment/Map) text format. Reads BGZF-compressed BAM files 
-and outputs tab-delimited SAM format.
-
-Usage:  bamlinestreamer.sh <input.bam> <output.sam>
-
-Standard parameters:
-in_file=<file>        Input BAM file (first positional argument).
-out=<file>       Output SAM file (second positional argument).
-
-Java Parameters:
--Xmx             This will set Java's memory usage, overriding autodetection.
-                 -Xmx20g will specify 20 gigs of RAM, and -Xmx200m will
-                 specify 200 megs. The max is typically 85% of physical memory.
--eoom            This flag will cause the process to exit if an out-of-memory
-                 exception occurs.  Requires Java 8u92+.
--da              Disable assertions.
-
-Please contact Brian Bushnell at bbushnell@lbl.gov if you encounter any problems.
-
-    Args:
-        capture_output (bool): If True, capture and return the output instead of printing it.
-        in_file (str): Input file (replaces 'in=' parameter)
-        **kwargs: Other arguments for bamlinestreamer.sh
-
-    Returns:
-        Union[None, Tuple[str, str]]: If capture_output is True, returns (stdout, stderr), else None.
-    """
-    args = _pack_args(kwargs)
-    return _run_command("bamlinestreamer.sh", args, capture_output)
-
 def bandedaligner(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str, str]]:
     """
     Wrapper for bandedaligner.sh
@@ -1025,6 +996,9 @@ percent=t           Show percentages of unique reads.
 count=f             Show raw counts of unique reads.
 printlastbin_file=f      (plb) Print a line for the final undersized bin.
 minprob=0           Ignore kmers with a probability of correctness below this (based on q-scores).
+skipambiguous=t     Skip sampled kmers containing an ambiguous base, without resampling.
+                    Set to f for the legacy encoding (ambiguous bases count as A).
+                    Both modes treat U as T.
 
 Java Parameters:
 -Xmx                This will set Java's memory usage, overriding autodetection.
@@ -1081,6 +1055,8 @@ phist=<file>    Histogram of palindrome stats.
 *All output files are optional.
 
 Processing parameters:
+queues=f        (usequeues) Only false is supported. Queue mode has no consumer
+                for repeat and spacer counts.
 merge=f         Try to merge paired reads before processing them.
 masked=f        Indicates that the sequences are masked to lowercase;
                 repeats will not be extended outside of lowercase regions.
@@ -1099,6 +1075,7 @@ reads=-1        If positive, quit after processing this many reads.
 Repeat Parameters:
 krepeat=13      (kr) Use this seed kmer length to find repeats.  
                 Repeats shorter than k may not be found.  Max is 31.
+rqhdist=0       (rhdist) Repeat-seed mismatch tolerance. Only zero is supported.
 mm=1            (mmr) Mask this many bases in the middle of kmers to allow 
                 imperfect repeats.  Also requires rmismatches to be set.
 minrepeats=2    Ignore repeats with fewer than this many nearby copies.
@@ -1406,6 +1383,8 @@ kmask=              Replace bases matching ref kmers with another symbol.
                     kmers on both ends if mink is set.  'kmask=lc' will
                     convert masked bases to lowercase.
 maskfullycovered=f  (mfc) Only mask bases that are fully covered by kmers.
+                    Positive trimpad then extends each masked region on both
+                    sides, up to the ends of the read.
 ksplit=f            For single-ended reads only.  Reads will be split into
                     pairs around the kmer.  If the kmer is at the end of the
                     read, it will be trimmed instead.  Singletons will go to
@@ -1774,6 +1753,8 @@ kmask=              Replace bases matching ref kmers with another symbol.
                     kmers on both ends if mink is set.  'kmask=lc' will
                     convert masked bases to lowercase.
 maskfullycovered=f  (mfc) Only mask bases that are fully covered by kmers.
+                    Positive trimpad then extends each masked region on both
+                    sides, up to the ends of the read.
 ksplit=f            For single-ended reads only.  Reads will be split into
                     pairs around the kmer.  If the kmer is at the end of the
                     read, it will be trimmed instead.  Singletons will go to
@@ -1953,21 +1934,30 @@ def bbest(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str, str]
     Written by Brian Bushnell
 Last modified November 13, 2025
 
-Description:  Calculates EST (expressed sequence tags) capture by an assembly from a sam file.
-Designed to use BBMap output generated with these flags:
+Description:  Summarizes how completely ESTs (expressed sequence tags) align to reference scaffolds.
+Existing SAM/BAM input is consumed directly.  FASTA/FASTQ input is first mapped
+to a temporary SAM file with BBMap and these flags:
 k=13 maxindel=100000 customtag ordered nodisk
 
-Usage:          bbest.sh in_file=<sam file> out=<stats file>
+Usage:          bbest.sh in_file=<input file> out=<stats file>
 
 Parameters:
-in_file=<file>       Specify a sam file (or stdin) containing mapped ests.
-                If a fastq file is specified it will be mapped to a temporary
-                sam file using BBMap, then deleted.
+in_file=<file>       Specify a SAM/BAM file or stdin containing EST alignments.
+                FASTA/FASTQ input is mapped with BBMap, then temporary output
+                deletion is attempted after processing.
 out=<file>      Specify the output stats file (default is stdout).
-ref=<file>      Specify the reference file (optional).
-est=<file>      Specify the est fasta file (optional).
-fraction=0.98   Min fraction of bases mapped to ref to be 
-                considered 'all mapped'.
+ref=<file>      Reference file for FASTA/FASTQ mapping; report metadata for
+                SAM/BAM input.
+est=<file>      Report metadata only.
+fraction=0.98   Minimum matching-base fraction of the group query length
+                for the 'all' bucket.
+ow=t            Set overwrite mode.
+append=f        Parsed (alias app), but not applied to the main report writer.
+
+Output counts contiguous groups of non-secondary SAM records.  Names ending
+with '_part_' followed by 1-5 digits and a nonempty prefix are grouped
+under that prefix.
+Leading @SQ header lines provide n_ref_scaffolds and n_ref_bases.
 
 Please contact Brian Bushnell at bbushnell@lbl.gov if you encounter any problems.
 For documentation and the latest version, visit: https://bbmap.org
@@ -2874,6 +2864,7 @@ lowercase=f         (lc) Convert masked bases to lower case.  Default is to conv
 split=f             Split into unmasked pieces and discard masked pieces.
 
 Coverage parameters (only relevant if sam files are specified):
+Coverage is summed across all SAM files before applying mincov and maxcov.
 mincov=-1           If nonnegative, mask bases with coverage outside this range.
 maxcov=-1           If nonnegative, mask bases with coverage outside this range.
 delcov=t            Include deletions when calculating coverage.
@@ -2941,6 +2932,7 @@ Output parameters:
 out=<file>           File for merged reads. 'out2' will specify a second file.
 outu=<file>          File for unmerged reads. 'outu2' will specify a second file.
 outinsert=<file>     (outi) File to write read names and insert sizes.
+noheader=f          (suppressheader) Omit the column header from outinsert.
 outadapter=<file>    (outa) File to write consensus adapter sequences.
 outc=<file>          File to write input read kmer cardinality estimate.
 ihist=<file>         (hist) Insert length histogram output file.
@@ -3257,8 +3249,14 @@ eclowthresh=2       (eclt) Threshold for low kmer.  Kmers at this and below are 
 eccmaxqual=127      Do not correct bases with quality above this value.
 aec=f               (aggressiveErrorCorrection) Sets more aggressive values of ecr=100, ecclimit=7, echt=16, eclt=3.
 cec=f               (conservativeErrorCorrection) Sets more conservative values of ecr=180, ecclimit=2, echt=30, eclt=1, sl=4, pl=4.
-meo=f               (markErrorsOnly) Marks errors by reducing quality value of suspected errors; does not correct anything.
-mue=t               (markUncorrectableErrors) Marks errors only on uncorrectable reads; requires 'ecc=t'.
+meo=f               (markonly) Mark suspected errors instead of correcting them.
+mue=f               (markuncorrectableerrors) Mark suspected errors in reads that ECC could not correct.
+markmode=quality    How meo or mue marks each suspected position:
+                    quality lowers its quality score (mw1=t sets Q1), or writes N for reads without scores.
+                    lowercase preserves the base identity and writes it in lowercase.
+                    N, or another IUPAC nucleotide letter, replaces the base with that letter.
+                    With multiple FASTQ passes, use changequality=f to retain the original
+                    quality of an N when the next pass reads it back.
 overlap=f           (ecco) Error correct by read overlap.
 
 Depth binning parameters:
@@ -4196,6 +4194,43 @@ hist=null       Gene length histogram.
 compareto=      Optional reference gff file to compare with the gene calls.
                 'auto' will name it based on the input file name.
 
+Protein-family calling modes:
+familymode=off  Use native CDS scoring (default). Use tails for protein-family
+                evidence at gene ends, or heads+tails to also score gene starts.
+familyreference=  Package locator for tails and heads+tails. The default is
+                ?bbgap/family.config. Omit this option in off mode.
+
+Native CDS scoring defaults (familymode=off):
+e1=0.25        Offset added to the start score before applying the f1 floor.
+f1=0.119375    Floor for the start-score term before taking its square root.
+minstartscore=-0.4  Minimum score threshold for a gene start.
+minorfscore=48.75   Minimum total ORF score.
+                Explicit values override defaults. familymode=tails and
+                familymode=heads+tails supply their own scoring defaults
+                for omitted values.
+
+Alternative CDS starts and path overlaps:
+breaklimit=36   Maximum generated starts per stop. -1 removes the cap.
+                Zero prevents start generation.
+relorfscorefraction=0.5  Minimum score is this fraction of the best ORF score
+                minus relorfscoreoffset. A negative fraction turns off the filter.
+relorfscoreoffset=10  Offset subtracted from the relative ORF score cutoff.
+relstartscoremargin_file=0.55  Reject a non-best ORF whose start score is below the
+                best start score minus this margin and whose inner coding score
+                falls below relstartcodingfactor times the best ORF's.
+                A negative margin turns off the filter.
+relstartcodingfactor=1.1  Coding score factor for the relative start filter.
+startrankfloor=5  Minimum inclusive cutoff for zero-based start rank.
+startrankdivisor=2  The cutoff is max(floor, start count / divisor) with integer
+                division. Zero turns off the rank filter.
+maxcdscdsoverlapss=80   Same-strand CDS-to-CDS overlap limit in bases for off/tails.
+                heads+tails defaults to 240 (provisional). RNA overlap limits
+                remain unchanged. Explicit overlap flags override mode defaults.
+maxcdscdsoverlapos=110  Opposite-strand CDS-to-CDS overlap limit in bases.
+cdscdsoverlaplengthpower=2.5  Length exponent for positive CDS-to-CDS overlap.
+cdscdsoverlapoffset=50        Penalty offset in bases for positive CDS-to-CDS overlap.
+cdscdsoverlappenaltypower=2   Penalty exponent for positive CDS-to-CDS overlap.
+
 Experimental protein-family support (default off):
 annotation=off  off: ordinary calling without protein-family models.
                 core: load only bbgap/models, ignoring additional packs.
@@ -4317,6 +4352,44 @@ tailidentitylowerreduction=0  Lower each set's identity-lower bound by this many
                 percentage points (finite 0..100); direct upper gates stay fixed.
                 These five flags require annotation=tailcascade. Overrides do
                 not recalibrate gates or modify the stored resource manifests.
+tailshortonly=f Explicitly load a residue or PODSUM dimer classifier.config
+                (file or directory)
+                from tailreference, without a LONG/TAILS package. Requires
+                annotation=tailcascade and an explicit tailmarginscale.
+                Uses structural verification, top50 and six-hit admission.
+                Preserves cap100 scanning and terminal99 SHORT queries for
+                longer candidates; accepted evidence is always SHORT.
+                Dimer scoring retains the package's alphabet, gap and span units;
+                automatic raw-score i0 is 4 for its eighth-bit scores.
+tailpaired=f    Explicit paired packages: tailreference is the TAILS100 component,
+                tailshortreference is the fixed SHORT40..99 component. Each may
+                name classifier.config (or its directory) or a compact families.tsv
+                file. Requires explicit tailmarginscale and tailshortmarginscale.
+                Retains each package's scorer and GC policy; uses structural
+                verification and existing cap100/first-start/LONG-first routing.
+                Cannot combine with tailshortonly or SHORT-only identity overrides.
+tailshortreference=  Explicit SHORT half for tailpaired=t; never inferred.
+tailshortmarginscale=  Positive own SHORT margin for tailpaired=t; never inherited
+                from the TAILS half. Keep the same SHORT component across comparisons.
+tailmarginscale= Required positive margin for direct SHORT or paired TAILS: use 1 for a
+                PREPARED model or the FINAL model's selected fit margin.
+                The selected margin is a companion fit result and is NOT stored
+                in classifier.config. No margin is inferred from the filename.
+tailidentityglobalonly=f  Explicitly replace only the identity acceptance upper
+                with tailidentityglobalminimum; preserve score and lower gates.
+tailidentityglobalminimum=  Required identity percentage minimum (0..100) for
+                either new identity mode. Both require tailshortonly=t and the
+                original explicit margin, applied before the identity policy.
+tailidentitymaxima=  Alternative combined mode: absolute raw maximum table path.
+tailidentitymaximareferences=  Matching original-roster reference evidence.
+tailidentitymaximabinding=  Version1 evidence/population metadata binding.
+tailidentitymaxbuffer=  Required finite nonnegative percentage-point buffer.
+                Combined mode requires all three normalized absolute paths,
+                buffer and global minimum. Its upper is max(original after
+                margin, observed maximum+buffer rounded upward, global minimum).
+                Unobserved families retain max(original,global minimum).
+                Combined and global-only modes are mutually exclusive; omission
+                preserves the original caller. Neither changes the parent files.
 tailbonus=     Required finite nonnegative score bonus for annotation=tailcascade.
                 Applied once per ORF at an accepted stop, after native scoring.
 tailcascadeoppositepenalty=0  Optional post-pruning penalty against complete,
@@ -4466,7 +4539,10 @@ def callpeaks(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str, 
     Written by Brian Bushnell
 Last modified December 19, 2018
 
-Description:  Calls peaks from a 2-column (x, y) tab-delimited histogram.
+Description:  Calls peaks from a whitespace-delimited count histogram.
+              One-column rows contain counts at successive indices; indexed rows
+              contain an x-coordinate and count. An optional final GC-percent
+              column must contain a decimal point (for example, 50.0).
 
 Usage:        callpeaks.sh in_file=<histogram file> out=<output file>
 
@@ -4475,11 +4551,12 @@ in_file=<file>           'in_file=stdin.fq' will pipe from standard in.
 out=<file>          Write the peaks to this file.  Default is stdout.
 minHeight=2         (h) Ignore peaks shorter than this.
 minVolume=5         (v) Ignore peaks with less area than this.
-minWidth=3          (w) Ignore peaks narrower than this.
+minWidth=3          (w) Minimum width in histogram positions, not bases.
 minPeak=2           (minp) Ignore peaks with an X-value below this.
                     Useful when low-count kmers are filtered).
 maxPeak=BIG         (maxp) Ignore peaks with an X-value above this.
-maxPeakCount=10     (maxpc) Print up to this many peaks (prioritizing height).
+maxPeakCount=10     (maxpc) Target count when condensing peaks by height and volume.
+                    Separate cutoffs and ties can retain more peaks.
 countColumn=1       (col) For multi-column input, this column, zero-based,
                     contains the counts.
 ploidy=-1           Specify ploidy; otherwise it will be autodetected.
@@ -4490,10 +4567,11 @@ Smoothing parameters:
 smoothradius=0      Integer radius of triangle filter.  Set above zero to
                     smooth data prior to peak-calling.  Higher values are
                     smoother.
-smoothprogressive=f Set to true to widen the filter as the x-coordinate
+smoothprogressive=t Set to true to widen the filter as the x-coordinate
                     increases.  Useful for kmer-frequency histograms.
-maxradius=10        Maximum radius of progressive smoothing function.
-progressivemult=2   Increment radius each time depth increases by this factor.
+maxradius=10        Stop further radius growth after crossing this value;
+                    the initial smoothradius is not clamped.
+progressivemult=2   Spacing factor for positions where the radius increases by one.
 
 Please contact Brian Bushnell at bbushnell@lbl.gov if you encounter any problems.
 For documentation and the latest version, visit: https://bbmap.org
@@ -4887,6 +4965,7 @@ close.  For most calculations, only read 1 is used, or the merge of read 1
 and read 2 if the merge flag is enabled and they overlap.
 
 Usage:  checkstrand.sh in_file=<input file>
+Reports use NA for estimates and strand calls with no qualifying evidence.
 
 
 Output meaning:
@@ -4914,7 +4993,7 @@ PolyA_Analysis: Based on counting poly-A or poly-T tails.
 MajorStrandPA:  Predicted major strand based on poly-A tail analysis.
                 This is unreliable if the poly-A fraction is low.
 PolyA/(PA+PT):  Ratio of (reads with poly-A tails)/(poly-A + poly-T tails).
-PolyAFraction:  Fraction of reads ending in poly-A or poly-T.
+PolyAFraction:  Fraction of analyzed reads counted as having a trailing poly-A tail.
 
 Ref_Analysis:   Compares read kmer frequencies to a reference (if present).
                 The reference can be a transcriptome or genome, and a gff file
@@ -4929,7 +5008,7 @@ Read_Gene_Calling_Analysis:  Uses gene-calling on reads to calculate which
 MajorStrandRGC: Predicted major strand based on read gene calling.
 P/(P+M)_Ratio:  P is the read count best matching the plus strand; M is minus.
 AvgScorePlus:   Average score of called plus-strand genes.
-AvgScoreMinus:  Average score of called plus-strand genes.
+AvgScoreMinus:  Average score of called minus-strand genes.
 UsedFraction:   Fraction of reads with any called genes (or partial genes);
                 this can be increased by merging the reads for longer frames.
 
@@ -4940,9 +5019,11 @@ StrandednessAL: Percent of reads aligned to the dominant strand.  More
                 accurate for transcriptome-mapped than genome-mapped reads.
 StrandednessAN: Depth-normalized strandedness, where each feature or
                 contig contributes equally.
-Binned Values (B):  The genome is divided into fixed-size bins (default 1000bp).
+Binned Values (B):  The genome is divided into fixed-size bins if enabled.
                 For each bin, plus-strand reads are counted as p, minus-strand as m.
-		Only bins with at least minReads total coverage are used.
+		Only bins with at least minreads total coverage are used.
+		Binned metrics are off by default; scafreport enables 1000bp
+		bins when bin/binlen is less than 1.
 StrandednessB:  Aggregates minor and major strand counts across all qualifying bins,
                 then applies the statistical strandedness transform to the totals. 
 		This accounts for expected random variation.
@@ -5001,11 +5082,18 @@ The destination of plus-mapped r1 would be outp, but outm for plus-mapped r2.
 Processing parameters:
 ref=<file>      Optional reference (assembly) input.
 gff=<file>      Optional gene annotation file input.
-scafreport=<file>  Optional per-scaffold strandedness output.
+scafreport=<file>  Optional per-scaffold binned strandedness output.
+                If bin/binlen is less than 1, this enables 1000bp bins.
+bin_file=0           Set fixed bin length for binned sam/bam strand statistics;
+                0 disables binned output unless scafreport is set.  Alias: binlen.
+minreads=2      Minimum plus+minus reads required for feature normalized
+                strandedness and aggregate/normalized binned metrics.
+*Note: Binned metrics and scafreport require sam/bam input plus transcriptome,
+       rnacontigs, ref, or gff.
 transcriptome=f Set this to 't' if the reference is a sense-strand 
                 transcriptome (rather than a genome assembly).  This applies
                 to either a reference specified by 'ref' or the reference
-                used for alignment, fo sam/bam input.
+                used for alignment, for sam/bam input.
 rnacontigs=f    Set this to 't' if the reference is contigs assembled from
                 RNA-seq data, but with unknown orientation.  Only affects
                 alignment results.
@@ -5016,10 +5104,16 @@ merge=f         Attempt to merge paired reads, and use the merged read when
 orf=t           Analyze stop codons and open reading frames.  Usually this
                 will allow major strand determination without a reference, 
                 unless GC is very high.
-callreads=t     Perform gene-calling on reads using a prokarotic gene model.
+firstorf=f      With orf=t, use the first stop-codon position instead of the
+                longest ORF length.
+callreads=t     Perform gene-calling on reads using a prokaryotic gene model.
                 Not very relevant to eukaryotes.
 passes=2        Two passes refines the gene model for better gene-calling on
                 reads.  Only used if there is a reference.
+polya=t         Analyze trailing poly-A versus leading poly-T tails.  The
+                longer tail is counted only when it is longer than minpolya;
+                equal lengths are not counted.
+minpolya=6      Exclusive A/T run-length threshold.  Aliases: polyalen, polyalength.
 samplerate=1.0  Set to a lower number to subsample the input reads; increases
                 speed on CPUs with few cores.
 sampleseed=17   Positive numbers are deterministic; negative use random seeds.
@@ -6480,6 +6574,9 @@ in_file=             A comma-delimited list of files; minimum of 3.
                 The first file must contain the uncorrected reads.
                 All additional files must contain corrected reads.
 out=<file>      Output of consensus reads.
+changequality=f (cq) Preserve original quality scores by default. Set to true
+                to use the highest supporting quality at each position where
+                consensus is accepted, even if the base already agrees.
 overwrite=f     (ow) Set to false to force the program to abort rather than
                 overwrite an existing file.
 
@@ -7223,6 +7320,10 @@ attributes=         A comma-delimited list of strings.  If present, one of
                     these strings must be in the gff line attributes.
 bannedattributes=   A comma-delimited list of banned strings.
 banpartial=t        Ignore lines with 'partial=true' in attributes.
+decodeseqid=f       Decode GFF3 percent escapes in seqids before FASTA lookup.
+                    Decodes once, preserves literal '+', and rejects malformed
+                    escapes or UTF-8. Attributes and coordinates are unchanged.
+                    Default false matches seqids literally, including percent signs.
 minlen=1            Ignore lines shorter than this.
 maxlen=2147483647   Ignore lines longer than this.
 flank=0             Add this many bases of genomic flank to each side of every
@@ -7695,12 +7796,16 @@ decontaminate.sh readnamefile=<file> refnamefile=<file> out=<directory>
 
 Input Parameters:
 reads=<file,file>   Input reads, one file per library.
+                   Use libraries from the same flowcell, all paired-end or all single-end.
+                   Retained libraries must have unique basenames after removing
+                   directories and extensions.
 ref=<file,file>     Input assemblies, one file per library.
 readnamefile=<file> List of input reads, one line per library.
 refnamefile=<file>  List of input assemblies, one line per library.
 
 interleaved=auto    True forces paired/interleaved input; false forces single-ended mapping.
-                    If not specified, interleaved status will be autodetected from read names.
+                    Auto checks the first read names in each library before processing.
+                    Libraries with different detected pairing modes cause an error.
 unpigz=t            Spawn a pigz (parallel gzip) process for faster decompression.  Requires pigz to be installed.
 touppercase=t       (tuc) Convert lowercase letters in reads to upper case (otherwise they will not match the reference).
 
@@ -7720,7 +7825,7 @@ ambig=random        Determines how coverage will be calculated for ambiguously-m
 Filtering Parameters:
 minc=3.5            Min average coverage to retain scaffold.
 minp=20             Min percent coverage to retain scaffold.
-minr=18             Min mapped reads to retain scaffold.
+minr=20             Min mapped reads to retain scaffold.
 minl=500            Min length to retain scaffold.
 ratio=1.2           Contigs will not be removed by minc unless the coverage changed by at least this factor.  0 disables this filter.
 mapraw=t            Set true to map the unnormalized reads.  Required to filter by 'ratio'.
@@ -7791,8 +7896,9 @@ An example of running Dedupe for clustering short reads:
 dedupe.sh in_file=x.fq am=f ac=f fo c pc rnc=f mcs=4 mo=100 s=1 pto cc qin_file=33 csf=stats.txt pattern=cluster_%.fq dot=graph.dot
 
 Input may be fasta or fastq, compressed or uncompressed.
-Output may be stdout or a file.  With no output parameter, data will be written to stdout.
-If 'out=null', there will be no output, but statistics will still be printed.
+Use out=<file> to write the primary sequences to a file, or out=stdout.fa for FASTA on stdout.
+Omitting the primary output skips that sequence file. Statistics still print.
+Other output options follow their own processing requirements.
 You can also use 'dedupe <infile> <outfile>' without the 'in_file=' and 'out='.
 
 I/O parameters:
@@ -7800,9 +7906,11 @@ in_file=<file,file>        A single file or a comma-delimited list of files.
 out=<file>            Destination for all output contigs.
 pattern=<file>        Clusters will be written to individual files, where the '%' symbol in the pattern is replaced by cluster number.
 outd=<file>           Optional; removed duplicates will go here.
-csf=<file>            (clusterstatsfile) Write a list of cluster names and sizes.
-dot=<file>            (graph) Write a graph in dot format.  Requires 'fo' and 'pc' flags.
+csf=<file>            (clusterstatsfile) Write cluster names, sizes, and 4-mer frequency profiles.
+dot=<file>            (graph) Request the overlap graph in DOT format.
+                      Use cluster=t to form clusters and enable overlap detection.
 threads=auto          (t) Set number of threads to use; default is number of logical processors.
+                      If any input is paired, Dedupe uses one worker for matching.
 overwrite=t           (ow) Set to false to force the program to abort rather than overwrite an existing file.
 showspeed=t           (ss) Set to 'f' to suppress display of processing speed.
 minscaf=0             (ms) Ignore contigs/scaffolds shorter than this.
@@ -7831,6 +7939,7 @@ Processing parameters:
 absorbrc=t            (arc) Absorb reverse-complements as well as normal orientation.
 absorbmatch=t         (am) Absorb exact matches of contigs.
 absorbcontainment=t   (ac) Absorb full containments of contigs.
+                      Disabled for the run if any input is paired.
 #absorboverlap=f      (ao) Absorb (merge) non-contained overlaps of contigs (TODO).
 findoverlap=f         (fo) Find overlaps between contigs (containments and non-containments).  Necessary for clustering.
 uniqueonly=f          (uo) If true, all copies of duplicate reads will be discarded, rather than keeping 1.
@@ -7840,23 +7949,31 @@ usejni=f              (jni) Do alignments in C code, which is faster, if an edit
 
 Subset parameters:
 subsetcount=1         (sstc) Number of subsets used to process the data; higher uses less memory.
-subset=0              (sst) Only process reads whose ((ID%subsetcount)==subset).
+subset=0              (sst) Select a subset numbered from 0 to subsetcount-1.
+                      Membership is based on a sequence hash. Both mates use the first read's subset.
 
 Clustering parameters:
 cluster=f             (c) Group overlapping contigs into clusters.
 pto=f                 (preventtransitiveoverlaps) Do not look for new edges between nodes in the same cluster.
 minclustersize=1      (mcs) Do not output clusters smaller than this.
-pbr=f                 (pickbestrepresentative) Only output the single highest-quality read per cluster.
+mcsfs=1               (minclustersizeforstats) Minimum cluster size for a row in csf.
+                      Set mcsfs after mcs to use a separate threshold for statistics.
+pbr=f                 (pickbestrepresentative) Select one representative per output cluster.
+                      Among reads near the median length, favor fewer expected errors per base
+                      and lengths closer to that median.
 
 Cluster postprocessing parameters:
 processclusters=f     (pc) Run the cluster processing phase, which performs the selected operations in this category.
                       For example, pc AND cc must be enabled to perform cc.
+                      Paired reads support cluster generation (cluster=t). Use unpaired reads for postprocessing.
 fixmultijoins=t       (fmj) Remove redundant overlaps between the same two contigs.
 removecycles=t        (rc) Remove all cycles so clusters form trees.
 cc=t                  (canonicizeclusters) Flip contigs so clusters have a single orientation.
 fcc=f                 (fixcanoncontradictions) Truncate graph at nodes with canonization disputes.
 foc=f                 (fixoffsetcontradictions) Truncate graph at nodes with offset disputes.
-mst=f                 (maxspanningtree) Remove cyclic edges, leaving only the longest edges that form a tree.
+mst=f                 (maxspanningtree) Keep a maximum spanning tree in each cluster.
+                      Rank overlaps by length minus 50 times (mismatches + edits), highest first.
+                      For equal scores, prefer the longer overlap.
 
 Overlap Detection Parameters
 exact=t               (ex) Only allow exact symbol matches.  When false, an 'N' will match any symbol.
@@ -7865,19 +7982,24 @@ maxsubs=0             (s) Allow up to this many mismatches (substitutions only, 
 maxedits=0            (e) Allow up to this many edits (subs or indels).  Higher is slower.
 minidentity=100       (mid) Absorb contained sequences with percent identity of at least this (includes indels).
 minlengthpercent=0    (mlp) Smaller contig must be at least this percent of larger contig's length to be absorbed.
-minoverlappercent=0   (mop) Overlap must be at least this percent of smaller contig's length to cluster and merge.
-minoverlap=200        (mo) Overlap must be at least this long to cluster and merge.
-depthratio=0          (dr) When non-zero, overlaps will only be formed between reads with a depth ratio of at most this.
-                      Should be above 1.  Depth is determined by parsing the read names; this information can be added
-                      by running KmerNormalize (khist.sh, bbnorm.sh, or ecc.sh) with the flag 'rename'
+minoverlappercent=0   (mop) Minimum overlap for clustering as a percentage of the shorter sequence's length.
+minoverlap=100        (mo) Minimum overlap length for clustering.
+depthratio=0          (dr) Compare read depths when testing overlaps. A positive value sets the maximum ratio;
+                      values between 0 and 1 use their reciprocal. Set to 0 to disable this filter.
+                      Two depths below 5 always pass the depth check. Otherwise divide the higher depth
+                      by the lower depth, treating a lower depth below 1 as 1.
+                      Depth is parsed from read names. KmerNormalize (khist.sh or bbnorm.sh) can add it with 'rename'.
 k=31                  Seed length used for finding containments and overlaps.  Anything shorter than k will not be found.
 numaffixmaps=1        (nam) Number of prefixes/suffixes to index per contig. Higher is more sensitive, if edits are allowed.
 hashns=f              Set to true to search for matches using kmers containing Ns.  Can lead to extreme slowdown in some cases.
 #ignoreaffix1=f       (ia1) Ignore first affix (for testing).
-#storesuffix=f        (ss) Store suffix as well as prefix.  Automatically set to true when doing inexact matches.
+#storesuffix=f        (ssx) Store suffix as well as prefix. Defaults to true in Dedupe2.
+                      Forced on when maxsubs or maxedits is positive, minidentity is below 100,
+                      or overlap detection is enabled.
 
 Other Parameters
-qtrim=f               Set to qtrim=rl to trim leading and trailing Ns.
+qtrim=f               Quality-trim the left end (l), right end (r), or both ends (rl).
+                      With default settings, reads without quality scores use Ns to determine where to trim.
 trimq=6               Quality trim level.
 forcetrimleft=-1      (ftl) If positive, trim bases to the left of this position (exclusive, 0-based).
 forcetrimright=-1     (ftr) If positive, trim bases to the right of this position (exclusive, 0-based).
@@ -7945,14 +8067,16 @@ def dedupebymapping(capture_output: bool = False, **kwargs) -> Union[None, Tuple
 Last modified April 4, 2020
 
 Description:  Deduplicates mapped reads based on pair mapping coordinates.
+              Only primary alignments are used. Secondary and supplementary
+              alignments are skipped.
 
 Usage:   dedupebymapping.sh in_file=<file> out=<file>
 
 Parameters:
-in_file=<file>           The 'in_file=' flag is needed if the input file is not the
-                    first parameter.  'in_file=stdin' will pipe from standard in.
-out=<file>          The 'out=' flag is needed if the output file is not the
-                    second parameter.  'out=stdout' will pipe to standard out.
+in_file=<file>           Input SAM/BAM file, specified with the 'in_file=' flag.
+                    Use 'in_file=stdin' to read from standard input.
+out=<file>          Output file, specified with the 'out=' flag.
+                    Use 'out=stdout' to write to standard output.
 overwrite=t         (ow) Set to false to force the program to abort rather
                     than overwrite an existing file.
 ziplevel=2          (zl) Set to 1 (lowest) through 9 (max) to change
@@ -8031,6 +8155,8 @@ out=<file>      Output files for reads with matched headers (must contain %
                 out=out_%_#.fq in this case would create out_XX_1.fq, 
                 out_XX_2.fq, out_YY_1.fq, and out_YY_2.fq.
 outu=<file>     Output file for reads with unmatched headers.
+qfout=          Separate quality-file output is unsupported (also qfout1/qfout2).
+                Use FASTQ output to retain quality scores.
 stats=<file>    Print statistics about how many reads went to each file.
 names=          List of strings (or files containing strings) to parse from
                 read names.  Files should contain one name per line.  This is
@@ -8092,14 +8218,13 @@ replace=        Replace some characters in the output filenames.  For example,
                 ACTGAGC+ATTAGAC, but write to file ACTGAGC-ATTAGAC.
 
 Buffering Parameters
-streams=8       Allow at most this many active streams.  The actual number
-                of open files will be 1 greater than this if outu is set,
-                and doubled if output is paired and written in twin files 
-                instead of interleaved.  Setting this to at least the number
-                of expected output files can make things go much faster.
-minreads=0      Don't create a file for fewer than this many reads; instead,
-                send them to unknown.  This option will incur additional
-                memory usage.
+streams=12      Maximum active matched destinations for the default writer.
+                Each destination can use two files for paired output in
+                twin files.  Unmatched output (outu) uses one or two more.
+                Keeping all expected destinations open can improve speed.
+minreads=0      Minimum reads per matched destination. Both mates count.
+                Smaller groups go to outu if supplied and are otherwise
+                discarded. Buffering these groups can increase memory use.
 rpb=8000        Dump buffers to files when they fill with this many reads.
                 Higher can be faster; lower uses less memory.
 bpb=8000000     Dump buffers to files when they contain this many bytes.
@@ -8860,13 +8985,14 @@ literal=        A literal sequence or comma-delimited list of sequences.
 ow=t            (overwrite) Overwrites files that already exist.
 
 Processing Parameters:
-include=f       Set to 'true' to include the filtered sequences rather
+include=t       Set to 'true' to include the filtered sequences rather
                 than excluding them.
 rcomp=t         Match reverse complements as well.
 case=f          (casesensitive) Require matching case.
 storebases=t    (sb) Store ref bases.  Requires more memory.  If false,
                 case-sensitive matching cannot be done, and the matching
                 will be probabilistic based on 128-bit hashcodes.
+                Approximate matching requires storebases=t.
 threads=auto    (t) Specify the number of worker threads.
 subs=0          Maximum number of substitutions allowed.
 mf=0.0          (mismatchfraction) Maximum fraction of bases that can
@@ -9289,22 +9415,27 @@ def filtersubs(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str,
     Written by Brian Bushnell
 Last modified August 22, 2024
 
-Description:  Filters a sam file to select only reads with substitution errors
-for bases with quality scores in a certain interval.  Used for manually
-examining specific reads that may have incorrectly calibrated quality scores.
+Description:  Filters a sam file to retain reads passing clipping bounds and
+at least one of three alternate retention routes: substitutions, counted indels,
+or no substitutions and no counted indels.  The substitution route uses all
+substitutions for minsubs and requires at least one substitution in the inclusive
+minq/maxq quality interval unless minsubs is below 1.  Optional counted-indel
+and perfect-read routes are controlled by their flags and are not gated by
+minsubs, minq, or maxq.  Used for manually examining specific reads that may
+have incorrectly calibrated quality scores.
 
 Usage:  filtersubs.sh in_file=<file> out=<file> minq=<number> maxq=<number>
 
 Parameters:
 in_file=<file>       Input sam or bam file.
 out=<file>      Output file.
-minq=0          Keep only reads with substitutions of at least this quality.
-maxq=99         Keep only reads with substitutions of at most this quality.
-countindels=t   Also keep reads with indels in the quality range.
-minsubs=1       Require at least this many substitutions.
-minclips=0      Discard reads with more clip operations than this.
-maxclips=-1     If nonnegative, discard reads with more clip operations.
-keepperfect=f   Also keep error-free reads.
+minq=0          Substitution route: inclusive minimum for one qualifying sub.
+maxq=99         Substitution route: inclusive maximum for one qualifying sub.
+countindels=t   Optional route: keep reads with counted indels; not quality-gated.
+minsubs=1       Substitution route: require this many total substitutions.
+minclips=0      Require at least this many clipped bases.
+maxclips=-1     If nonnegative, discard reads with more clipped bases.
+keepperfect=f   Optional route: keep reads with no substitutions or counted indels.
 
 Please contact Brian Bushnell at bbushnell@lbl.gov if you encounter any problems.
 For documentation and the latest version, visit: https://bbmap.org
@@ -9811,6 +9942,7 @@ def getreads(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str, s
 Last modified February 17, 2015
 
 Description:  Selects reads with designated numeric IDs.
+Paired mates write to out2 when set, otherwise immediately after selected reads.
 
 Usage:  getreads.sh in_file=<file> id=<number,number,number...> out=<file>
 
@@ -9818,7 +9950,19 @@ The first read (or pair) has ID 0, the second read (or pair) has ID 1, etc.
 
 Parameters:
 in_file=<file>       Specify the input file, or stdin.
-out=<file>      Specify the output file, or stdout.
+in2=<file>      Optional second input file for paired reads.
+qfin_file=<file>     Optional QUAL sidecar for nucleotide FASTA input.
+qfin2=<file>    Optional QUAL sidecar for the second FASTA input.
+                QUAL names are literal; # expansion is not applied.
+                Requires nucleotide FASTA with minscaf=1, no fastareadlen
+                splitting, and forcesectionname=f.
+                Supports unpaired input, or separate paired in/in2 files.
+out=<file>      Specify the output file, or stdout. # becomes 1 and 2.
+out2=<file>     Optional output for selected mates; otherwise mates write to out.
+qfout=<file>    Optional QUAL sidecar for selected reads in FASTA out.
+qfout2=<file>   Optional QUAL sidecar for selected mates in FASTA out2.
+                QUAL output names are literal; # expansion is not applied.
+                stdout and stderr are not supported for QUAL sidecars.
 id=             Comma delimited list of numbers or ranges, in any order.
                 For example:  id=5,93,17-31,8,0,12-13
 
@@ -10133,15 +10277,27 @@ def grademerge(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str,
 
     Help message:
     Written by Brian Bushnell
-Last modified February 17, 2015
+Last modified November 24, 2026
 
-Description:  Grades correctness of merging synthetic reads with headers
-generated by RandomReads and re-headered by RenameReads.
+Description:  Grades merged-read lengths against insert sizes encoded in headers.
+Length agreement is checked; sequence bases are not compared. Recognizes BBTools
+SYN headers, insert= headers, and RandomReadsMG headers.
 
 Usage:  grademerge.sh in_file=<file>
+        grademerge.sh <readable-input-file>
 
 Parameters:
-in_file=<file>       Specify the input file, or 'stdin'.
+in_file=<file>       Merged-read input file, or 'stdin'. Use in_file= when a filename
+                contains '='; a positional input cannot contain '='. Put a
+                positional filename first, or use in_file= after other options.
+raw=<file>      Optional unmerged input for additional total and mergeable counts.
+                raw1 is an alias. A '#' in this filename expands to mate 1 and 2.
+raw2=<file>     Optional second raw-read file; used only with raw or raw1.
+verbose=f      Print additional diagnostics.
+
+Raw-input counts refer to primary records returned by the reader. A positive
+encoded insert smaller than the total length of the read and any mate contributes to the
+mergeable count. Merged-read length comparisons use the in_file= records.
 
 Please contact Brian Bushnell at bbushnell@lbl.gov if you encounter any problems.
 For documentation and the latest version, visit: https://bbmap.org
@@ -10495,8 +10651,8 @@ percent=f       Output identity as percent rather than a fraction.
 edits=          Allow at most this much edit distance.  Default is the
                 length of the longest input sequence. Lower is faster.
 width=          Alignment bandwidth, lower is faster.  Default: 2*edits+1.
-usejni=f        (jni) Do alignments faster, in C code.  Requires
-                compiling the C code; details are in /jni/README.txt.
+usejni=f        (jni) Parsed for compatibility but ignored here;
+                IdentityMatrix always uses the scalar Java banded aligner.
 
 Java Parameters:
 -Xmx            This will set Java's memory usage, overriding automatic
@@ -10910,7 +11066,7 @@ Description:  Discards all but the best copy of a ribosomal gene per TaxID.
 Gene sequences should be named like this: >tid|123|whatever
 Sequences are selected based on the number of fully defined bases.
 
-Usage:  keepbestcopy.sh in_file=<input file> out=<output file> rate=<float>
+Usage:  keepbestcopy.sh in_file=<input file> out=<output file>
 
 Input may be fasta or fastq, compressed or uncompressed.
 
@@ -11094,7 +11250,7 @@ maxPeak=BIG         (maxp) Ignore peaks with an X-value above this.
 maxPeakCount=12     (maxpc) Print up to this many peaks (prioritizing height).
 ploidy=-1           Specify ploidy; otherwise it will be autodetected.
 
-Sketch parameters (for making a MinHashSketch):
+Sketch parameters (for making a MinHashSketch; requires k<=31):
 sketch=<file>       Write a minhash sketch to this file.
 sketchlen=10000     Output the top 10000 kmers.  Only kmers with at least mincount are included.
 sketchname=         Name of output sketch.
@@ -11158,6 +11314,8 @@ minprob=0           Set to a value between 0 and 1 to exclude kmers with a
 hashes=1            Use this many hash functions.  More hashes yield greater
                     accuracy, but H hashes takes H times as long.
 stdev=f             Print standard deviations.
+t=auto              Each worker keeps one estimator per k and hash. Use t=1 for
+                    an estimator that does not implement merging.
 
 Shortcuts:
 The # symbol will be substituted for 1 and 2.
@@ -11584,7 +11742,10 @@ overwrite=t     (ow) Set to false to force the program to abort rather than
                 overwrite an existing file.
 
 Processing parameters:
-k=31            Kmer length; 1-31.
+k=31            Nucleotide kmer length, 1-31. Protein default is 12, range 1-12.
+amino=f         Set to t to extract exact forward peptide kmers (zero edit distances).
+                Uses the 20 standard residues and stop (*); unknown residues break
+                windows. Peptide orientation is preserved. amino8 is unsupported.
 rcomp=t         Consider kmers equivalent to their reverse-complements.
 
 Edit mode parameters (used if edist>0):
@@ -12005,23 +12166,28 @@ def makepolymers(capture_output: bool = False, **kwargs) -> Union[None, Tuple[st
     Written by Brian Bushnell
 Last modified October 3, 2017
 
-Description:  Creates polymer sequences.
+Description:  Creates repeated-motif FASTA sequences.
+For each k in the requested range, this writes 4^k records: one for every
+nucleotide k-mer, repeated until the sequence length is the smallest multiple of
+k that is at least minlen+k-1 bases.
 Can be used in conjunction with mutate.sh to generate low-complexity sequence.
 
 Usage:  makepolymers.sh out=<output file> k=<repeat length> minlen=<sequence length>
 
 I/O parameters:
-out=<file>      Output genome.
+out=<file>      Output FASTA file; required.
 overwrite=f     (ow) Set to false to force the program to abort rather than
                 overwrite an existing file.
 
 Processing parameters:
-k=1             Length of repeating polymeric units.
+k=1             Length of repeated nucleotide units.
                 To generate a sweep of multiple values of k,
                 specify both mink and maxk.
-minlen=31       Ensure sequences are at least this long.
-                Specifically, minlen=X will ensure sequences are long enough
-                that all possible kmers of length X are present.
+                Valid range: 1<=mink<=maxk<=31.
+minlen=31       Minimum sequence length; must be at least 1.
+                Actual sequence length is the smallest multiple of k at least
+                minlen+k-1, exposing every starting phase of a minlen-base
+                window in each repeated motif.
 
 Java Parameters:
 -Xmx            This will set Java's memory usage, overriding autodetection.
@@ -12174,7 +12340,7 @@ def mergebarcodes(capture_output: bool = False, **kwargs) -> Union[None, Tuple[s
     Written by Brian Bushnell
 Last modified February 17, 2015
 
-Description:  Concatenates barcodes and quality onto read names.
+Description:  Prepends barcode bases and qualities to matching read IDs.
 
 Usage:        mergebarcodes.sh in_file=<file> out=<file> barcode=<file>
 
@@ -12185,17 +12351,19 @@ Optional parameters (and their defaults)
 
 Input parameters:
 in_file=<file>       Input reads. 'in_file=stdin.fq' will pipe from standard in.
-bar=<file>      File containing barcodes.
+bar=<file>      (barcode,index) Barcode file with IDs matching input IDs up to the first space.
 int=auto        (interleaved) If true, forces fastq input to be paired and interleaved.
 qin_file=auto        ASCII offset for input quality.  May be 33 (Sanger), 64 (Illumina), or auto.
 
 Output parameters:
-out=<file>      Write muxed sequences here.  'out=stdout.fa' will pipe to standard out.
+out=<file>      Write reads carrying annotated IDs here.  'out=stdout.fa' will pipe to standard out.
 overwrite=t     (ow) Set to false to force the program to abort rather than overwrite an existing file.
 ziplevel=2      (zl) Set to 1 (lowest) through 9 (max) to change compression level; lower compression is faster.
 qout=auto       ASCII offset for output quality.  May be 33 (Sanger), 64 (Illumina), or auto (same as input).
 
 Other parameters:
+rcomp=f         (rc) Reverse-complement reads before writing.
+rcompmate=f     (rcm) Reverse-complement mate reads before writing.
 pigz=t          Use pigz to compress.  If argument is a number, that will set the number of pigz threads.
 unpigz=t        Use pigz to decompress.
 
@@ -12433,7 +12601,7 @@ def mergesam2(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str, 
 
     Help message:
     Written by Brian Bushnell
-Last modified June 7, 2026
+Last modified November 26, 2026
 
 Description:  Merges multiple SAM or BAM files into one, keeping only the header
 from the first file.  Reads and writes BAM natively.  This is a concatenation,
@@ -12441,6 +12609,13 @@ not a coordinate-sorted merge, so the output header is marked SO:unsorted.
 
 Usage:  mergesam2.sh <files> out=<file>
    or:  mergesam2.sh in_file=a.bam,b.bam,c.bam out=merged.bam
+
+Parameters:
+reads=-1        Maximum total alignment records to merge across all inputs.
+                Alias: maxreads. Negative is unlimited; zero merges no records.
+                Headers do not count. Mates and secondary/supplementary
+                alignments count separately; the limit may split a pair or group.
+                Header loading and buffering may read ahead of the logical limit.
 
 Java Parameters:
 -da             Disable assertions.
@@ -13399,14 +13574,23 @@ def phylip2fasta(capture_output: bool = False, **kwargs) -> Union[None, Tuple[st
     Written by Brian Bushnell
 Last modified October 3, 2014
 
-Description:  Transforms interleaved phylip to fasta.
+Description:  Converts one PHYLIP sequence alignment to FASTA.
 
 Usage:   phylip2fasta.sh in_file=<input> out=<output>
 
-Input may be stdin or an interleaved phylip file, compressed or uncompressed.
+Reads files or stdin, compressed or uncompressed. The header gives the number
+of taxa and aligned sites. An optional I or S selects the input layout.
 
 Input Parameters:
 in_file=<file>       The input phylip file; this is the only required parameter.
+layout=auto     Detect sequential or interleaved records. Set either explicitly
+                if both interpretations fit the header.
+names=auto      Detect strict (10-column) or relaxed (whitespace-delimited)
+                taxon names. Strict names may contain spaces. Interleaved
+                continuation blocks may omit names or consistently repeat them.
+dot=keep        Preserve dots. Use match to copy the first taxon's character
+                at that site, or gap to write a hyphen. Gaps (-), missing sites
+                (?), stops (*), and case are preserved. Site numbers are ignored.
 unpigz=true     Decompress with pigz for faster decompression.
 
 Output Parameters:
@@ -13442,15 +13626,24 @@ def picksubset(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str,
     Written by Brian Bushnell
 Last modified July 30, 2024
 
-Description:  Selects a subset of files from an all-to-all identity
-comparison.  The subset will contain exactly X files with maximal
-pairwise ANI, or all files with at most Y pairwise identity.
-This program is similar to representative.sh but does not use taxonomy.
+Description:  Greedily selects a diverse subset from an all-to-all
+identity comparison.  It removes one endpoint of the highest-ANI
+remaining edge until at most files= nodes remain, the highest remaining
+ANI is at most ani=, or all supplied edges have been processed.
+This program does not use taxonomy or promise a globally optimal subset.
 
 Input should be in 3+ column TSV format (first 3 are required):
 (query, ref, ANI)
 ...as produced by CompareSketch when run like this:
 comparesketch.sh ata format=3 includeself perfile records=99999 *.fasta
+
+Query-column names define selectable nodes.  A reference consulted
+during selection or final reporting must appear among query rows
+actually read, or the run reports the missing reference and query.
+The lines= limit can truncate coverage.  #Query/Ref/ANI or
+#Query/Ref/AAI headers identify optional KID and SSU columns by
+name; headerless input uses legacy KID and SSU positions, columns
+10 and 12 when present.
 
 Usage:  picksubset.sh in_file=<file> out=<file> invalid=<file> files=<number>
 
@@ -13458,10 +13651,12 @@ Parameters:
 in_file=             Input file comparing all-to-all comparisons.
 out=            Output file for the list of files to retain.
 invalid=        Output file for the list of files to discard.
-overwrite=f     (ow) Set to false to force the program to abort rather than
+overwrite=t     (ow) Set to false to force the program to abort rather than
                 overwrite an existing file.
-files=0         Number of files to retain.
-ani=0           Maximum pairwise ANI allowed, expressed as a percent.
+files=0         Stop after retaining at most this many files.
+ani=0           Stop when the next pairwise ANI would be at most this percent.
+lines=0         Stop after this many nonempty physical input records,
+                including comments and headers; 0 or negative is unlimited.
 NOTE: files or ani, or both, must be set.
 
 Java Parameters:
@@ -15171,20 +15366,29 @@ def readlength(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str,
 
     Help message:
     Written by Brian Bushnell
-Last modified December 19, 2018
+Last modified November 24, 2026
 Description:  Generates a length histogram of input reads.
 
 Usage:	readlength.sh in_file=<input file>
 
 Parameters:
-in_file=<file>    	The 'in_file=' flag is needed only if the input file is not the first parameter.  'in_file=stdin.fq' will pipe from standard in.
-in2=<file>   	Use this if 2nd read of pairs are in a different file.
-out=<file>   	Write the histogram to this file.  Default is stdout.
-bin_file=10       	Set the histogram bin size.
-max=80000    	Set the max read length to track.
-round=f      	Places reads in the closest bin, rather than the highest bin of at least readlength.
-nzo=t        	(nonzeroonly) Do not print empty bins.
-reads=-1     	If nonnegative, stop after this many reads.
+in_file=<file>       Input sequence file; in_file=stdin.fq reads standard input.
+                The first bare argument can also specify the input.
+in2=<file>      Optional second mate file.
+out=<file>      Histogram output; default stdout. Aliases: hist, lhist.
+bin_file=10          Positive integer bin width in bases; labels are multiples of bin.
+max=80000       Cap bins at floor(max/bin)*bin; longer reads remain in that last bin.
+round=f         f: round lengths down; t: nearest bin, halfway ties upward.
+nzo=t           Omit zero-count bins. With f, print empty bins in the scanned range.
+reads=-1        Positive input fragment limit (reads or pairs); negative unlimited.
+                Zero is unsupported. The histogram counts each mate separately.
+overwrite=t     Allow replacement of an existing histogram file.
+append=f        Append a complete report (raw/gzip only); requires overwrite=f.
+                Appending does not merge the reports' bins.
+
+Min, max and average use actual lengths. Median, mode and population standard
+deviation use binned/capped lengths. Row base totals retain actual bases.
+Cumulative columns include the current and all larger bins.
 
 Please contact Brian Bushnell at bbushnell@lbl.gov if you encounter any problems.
 For documentation and the latest version, visit: https://bbmap.org
@@ -15461,7 +15665,12 @@ comp=f                  (complement) Reverse-complement reads.
 changequality=t         (cq) N bases always get a quality of 0 and ACGT bases get a min quality of 2.
 quantize=f              Quantize qualities to a subset of values like NextSeq.  Can also be used with comma-delimited list, like quantize=0,8,13,22,27,32,37
 tuc=f                   (touppercase) Change lowercase letters in reads to uppercase.
-uniquenames=f           Make duplicate names unique by appending _<number>.
+uniquenames=f           Keep the first name unchanged; rename duplicates with _2, _3,
+                        etc., avoiding collisions with names already encountered.
+uniquenamescope=identifier  Compare the identifier before the first whitespace.
+                        Set to header to compare the complete header instead.
+                        Only applies with uniquenames=t. Scope selection does not
+                        remove descriptions; trd=t removes them before comparison.
 remap=                  A set of pairs: remap=CTGN will transform C>T and G>N.
                         Use remap1 and remap2 to specify read 1 or 2.
 iupacToN=f              (itn) After read validation, convert symbols other than
@@ -15530,6 +15739,7 @@ minlength=0             (ml) Reads shorter than this after trimming will be disc
 mlf=0                   (mlf) Reads shorter than this fraction of original length after trimming will be discarded.
 maxlength=0             If nonzero, reads longer than this after trimming will be discarded.
 breaklength=0           If nonzero, reads longer than this will be broken into multiple reads of this length.  Does not work for paired reads.
+                        Sam/bam breaklength rejects sam flag, mapq, identity, and edit filters.
 requirebothbad=t        (rbb) Only discard pairs if both reads are shorter than minlen.
 invertfilters=f         (invert) Output failing reads instead of passing reads.
 minavgquality=0         (maq) Reads with average quality (after trimming) below this will be discarded.
@@ -16119,8 +16329,10 @@ def removebadbarcodes(capture_output: bool = False, **kwargs) -> Union[None, Tup
     Written by Brian Bushnell.
 Last modified March 5, 2018
 
-Description:  Removes reads with barcodes containing non-ACGT bases.
-Read headers must be in standard Illumina format.
+Description:  Removes reads or pairs with missing or invalid R1 barcodes.
+Barcodes are taken from the R1 read name suffix after the last colon.
+A/C/G/T/U in either case and + are accepted in a nonempty suffix; no fixed length or + layout is enforced.
+For paired input, R2 names are not consulted and the whole pair is kept or discarded together.
 
 Usage:  removebadbarcodes.sh in_file=<file> out=<file>
 
@@ -16809,20 +17021,22 @@ def representative(capture_output: bool = False, **kwargs) -> Union[None, Tuple[
 Last modified September 4, 2019
 
 Description:  Makes a representative set of taxa from all-to-all identity
-comparison.  Input should be in 3+ column TSV format (first 3 are required):
+comparison.  Input should be in 3+ column TSV format:
 (query, ref, ANI, qsize, rsize, qbases, rbases)
-...as produced by CompareSketch with format=3 and usetaxidname.
+The first 3 columns are required; size and base columns are optional.
+These columns are produced by CompareSketch with format=3 and usetaxidname.
 Additional columns are allowed and will be ignored.
 
-Usage:  representative.sh in_file=<input file> out=<output file>
+Usage:  representative.sh in_file=<input file> out=<representative output> [invalid=<non-representative output>]
 
 Parameters:
 overwrite=f     (ow) Set to false to force the program to abort rather than
                 overwrite an existing file.
-threshold=0     Ignore edges under threshold value.  This also affects the
-                choice of centroids; a high threshold gives more weight to 
-                higher-value edges.
-minratio=0      Ignores edges with a ratio below this value.
+invalid=        Optional output for non-representative nodes.
+lines=          Data-row limit; nonpositive values mean unlimited.
+threshold=0     Ignore edges under this ANI value, and subtract this
+                value when weighting retained edges for representative selection.
+minratio=0      Ignore edges with a size ratio below this value.
 invertratio=f   Invert the ratio when greater than 1.
 printheader=t   Print a header line in the output.
 printsize=t     Print the size of retained nodes.
@@ -16847,8 +17061,8 @@ tree=<file>     Specify a TaxTree file like tree.taxtree.gz.
 
 Java Parameters:
 -Xmx            This will set Java's memory usage, overriding autodetection.
-                -Xmx20g will
-                specify 20 gigs of RAM, and -Xmx200m will specify 200 megs.
+                -Xmx20g will specify 20 gigs of RAM, and -Xmx200m will
+                specify 200 megs.
                 The max is typically around 85% of physical memory.
 -eoom           This flag will cause the process to exit if an out-of-memory
                 exception occurs.  Requires Java 8u92+.
@@ -16946,29 +17160,44 @@ Performs quality-trimming, artifact removal, linker-trimming, adapter trimming, 
 Performs human/cat/dog/mouse/microbe removal using BBMap.
 It requires 40 GB RAM for mousecatdoghuman, but only 1GB or so without them.
 
-Usage:  rqcfilter2.sh in_file=<input file> path=<output directory> rqcfilterdata=<path to RQCFilterData directory>
+Usage:  rqcfilter.sh in_file=<input file> path=<output directory> rqcfilterdata=<path to RQCFilterData directory>
 
 Primary I/O parameters:
 in_file=<file>           Input reads.
 in2=<file>          Use this if 2nd read of pairs are in a different file.
-path=null           Set to the directory to use for all output files.
+pairedtosingle=f    In the first BBDuk filtering step, discard read 2 of each pair and process read 1 as single-end.
+out=<file>          Primary filtered-read output filename. Defaults to a name derived from in_file=.
+out2=<file>         Optional separate output filename for the second read of each pair.
+                    With nexteralmp=t, final reads are split into category files.
+path=null           Directory for final output files.
+                    For log=, reproduceName= and filelist=, the directory (with a trailing slash)
+                    is prepended unless the filename already starts with it. For example, with path=out/,
+                    log=/tmp/run.log becomes out//tmp/run.log.
 
 Reference file path parameters:
 rqcfilterdata=      Path to unzipped RQCFilterData directory.  Default is /global/projectb/sandbox/gaag/bbtools/RQCFilterData
 ref=<file,file>     Comma-delimited list of additional reference files for filtering via BBDuk.
 
 Output parameters:
-scafstats=scaffoldStats.txt  Scaffold stats file name (how many reads matched which reference scaffold) .
-kmerstats=kmerStats.txt      Kmer stats file name (duk-like output).
-log=status.log               Progress log file name.
+scafstats=scaffoldStats1.txt Scaffold stats file name (how many reads matched each reference scaffold).
+kmerstats=kmerStats1.txt     Kmer stats file name (duk-like output).
+log=status.log               Progress log filename. With a .tmp suffix, the log keeps that name during the run.
+                             On success RQCFilter removes the suffix before writing the completion marker.
+donefile=RQCFilter_finished.txt  Completion marker file name.
 filelist=file-list.txt       List of output files.
 stats=filterStats.txt        Overall stats file name.
 stats2=filterStats2.txt      Better overall stats file name.
-ihist=ihist_merge.txt        Insert size histogram name.  Set to null to skip merging.
+ihist=ihist_merge.txt        Insert-size histogram filename. Set merge=f to skip insert-size estimation.
 outribo=ribo.fq.gz           Output for ribosomal reads, if removeribo=t.
-reproduceName=reproduce.sh   Name of shellscript to reproduce these results.
-usetmpdir=t                  Write temp files to TMPDIR.
-tmpdir=                      Override TMPDIR.
+reproduceName=reproduce.sh   Shell script containing the pipeline commands. Defaults to reproduce.sh in the output directory.
+dryrun=f                     Record commands and skip most pipeline tools. Reference data is still required.
+                             The run can write logs and reports, replace the completion marker, and run taxonomic reference filtering.
+usetmpdir=t                  For intermediate files, use SLURM_TMP, then TMPDIR, then tmpdir= if set.
+                             If none is set, or usetmpdir=f, use the output directory.
+tmpdir=<directory>           Directory for intermediate files when usetmpdir=t and both environment variables are unset.
+deletetemp=t                 (delete) Remove intermediate read files and temporary tax-filtered references after use.
+                             Set deletetemp=f to keep them. If the final tile-filter stage is skipped, RQCFilter
+                             still copies the reads to the requested output and keeps the intermediate files.
 
 Adapter trimming parameters:
 trimhdist=1         Hamming distance used for trimming.
@@ -16982,13 +17211,19 @@ findadapters=t      For paired-end files, attempt to discover the adapter sequen
 swift=f             Trim Swift sequences: Trailing C/T/N R1, leading G/A/N R2.
 
 Quality trimming parameters:
-qtrim=f             Trim read ends to remove bases with quality below minq.  Performed AFTER looking for kmers.
-                    Values: rl (trim both ends), f (neither end), r (right end only), l (left end only).
-trimq=10            Trim quality threshold.  Must also set qtrim for direction.
+qtrim=f             Quality-trim read ends after k-mer matching in the first artifact filter.
+                    Use f for off, l for left, r for right, or rl for both. Bare qtrim selects the right end.
+                    A numeric value such as qtrim=15 trims both ends using that quality threshold.
+trimq=10            Quality threshold for qtrim. If both trimq and numeric qtrim are set, the last threshold wins.
 minlength=45        (ml) Reads shorter than this after trimming will be discarded.  Pairs will be discarded only if both are shorter.
 mlf=0.333           (minlengthfraction) Reads shorter than this fraction of original length after trimming will be discarded.
-minavgquality=5     (maq) Reads with average quality (before trimming) below this will be discarded.
-maxns=0             Reads with more Ns than this will be discarded.
+maq=5               Minimum average quality in the first artifact-filtering stage, checked after quality trimming.
+                    Use maq=10,20 to check up to the first 20 remaining bases. The default base count of 0 uses the whole read.
+minavgquality=      Set this threshold for adapter trimming, both artifact filters, and ribosomal k-mer filtering when enabled.
+                    Accepts quality or quality,bases. In the first filter it overrides the maq threshold in either argument order.
+                    A threshold alone keeps the current base count. Use maqb=N (minavgqualitybases=N) to set the count separately.
+maxns=0             Maximum ambiguous bases per read in the first artifact filter (e.g., N, R, or Y).
+                    By default, a pair is discarded if either mate exceeds the limit. Set maxns=-1 to disable this check.
 forcetrimmod=5      (ftm) If positive, right-trim length to be equal to zero, modulo this number.
 forcetrimleft=-1    (ftl) If positive, trim bases to the left of this position
                     (exclusive, 0-based).
@@ -17006,7 +17241,8 @@ removemouse=f       (mouse) Remove mouse reads via mapping.
 aggressivehuman=f   Aggressively remove human reads (and cat/dog/mouse) using unmasked references.
 aggressivemicrobe=f Aggressively microbial contaminant reads using unmasked references.
 aggressive=f        Set both aggressivehuman and aggressivemicrobe at once.
-mapref=             Remove contaminants by mapping to this fasta file (or comma-delimited list).
+mapref=             (maprefs) Remove contaminants by mapping to each supplied FASTA reference in a separate BBMap step.
+                    Comma-separated and repeated values run in the order given. An empty mapref= clears earlier entries.
 
 Bloom filter parameters (for vertebrate mapping):
 bloom=t             Use a Bloom filter to accelerate mapping.
@@ -17034,8 +17270,11 @@ detectmicrobes2=f   (detectothermicrobes) Detect an extended set of microbes tha
 Filtering parameters (for artificial and genomic contaminants):
 skipfilter=f        Skip this phase.  Not recommended.
 filterpolya=f       Remove reads containing poly-A sequence (for RNA-seq).
+trimpolya=f         Trim runs of A or T from either end of a read.
 filterpolyg=0       Remove reads that start with a G polymer at least this long (0 disables).
 trimpolyg=6         Trim reads that start or end with a G polymer at least this long (0 disables).
+trimpolygleft=6     Set the poly-G trimming threshold for the left end only (0 disables).
+trimpolygright=6    Set the poly-G trimming threshold for the right end only (0 disables).
 phix=t              Remove reads containing phiX kmers.
 lambda=f            Remove reads containing Lambda phage kmers.
 pjet=t              Remove reads containing PJET kmers.
@@ -17068,8 +17307,11 @@ ribomap=f           Remove ribosomal reads by mapping to this organism's ribosom
 NOTE: organism TaxID should be specified in taxlist, and taxlevel should be set to genus or species.
 
 FilterByTile parameters:
-filterbytile=t      Run FilterByTile to remove reads from low-quality parts of the flowcell.
-tiledump=           Set this to the tiledump of the full lane (recommended).
+filterbytile=t      (fbt) Remove reads from low-quality parts of the flowcell. Without a tile dump, skip this step
+                    if a previous stage reported fewer than 400,000 reads. An unknown count allows the step to run.
+                    With dryrun=t, the enabled step is recorded in the command script regardless of read count.
+                    Use filterbytile=f for reads whose headers lack flowcell tile coordinates.
+tiledump=           Supply a precomputed full-lane tile dump to use when filtering, including for small inputs.
 
 Recalibration parameters:
 recalibrate=t       Recalibrate quality scores based on PhiX alignment.
@@ -17084,10 +17326,13 @@ polyfilter=GC       Remove reads with homopolymers of these subunits.
 
 Clumpify parameters:
 clumpify=f          Run clumpify; all deduplication flags require this.
+ordered=f           Preserve read order in filtering and mapping stages that support it. Clumpify reorders reads
+                    and enables ordered output for those downstream stages. Human-only and combined vertebrate mapping run unordered.
 dedupe=f            Remove duplicate reads; all deduplication flags require this.
+alldupes=f          With deduplication enabled, remove every copy in each duplicate set.
 opticaldupes=f      Remove optical duplicates (Clumpify optical flag).
 edgedupes=f         Remove tile-edge duplicates (Clumpify spany and adjacent flags).
-dpasses=1           Use this many deduplication passes.
+dpasses=1           Number of passes. Values below 1 use the Clumpify default of one pass.
 dsubs=2             Allow this many substitutions between duplicates.
 ddist=40            Remove optical/edge duplicates within this distance.
 lowcomplexity=f     Set to true for low-complexity libraries such as RNA-seq to improve estimation of memory requirements.
@@ -17098,11 +17343,15 @@ clumpifygroups=-1   If positive, force Clumpify to use this many groups.
 *** For HiSeq, the recommended deduplication flags are: clumpify dedupe opticaldupes
 
 Sketch parameters:
-sketch=t            Run SendSketch on 2M read pairs.
+sketch=t            Run SendSketch on the first input (in1).
+                    Filtering continues after a sketch lookup fails. If all
+                    requested databases fail, the program exits nonzero after
+                    writing the filter outputs and omits the completion marker.
 silvalocal=t        Use the local flag for Silva (requires running RQCFilter on NERSC).
-sketchreads=1m      Number of read pairs to sketch.
+sketchreads=2000000 Maximum to sketch per database. For single-file FASTQ, counts individual reads for
+                    single-end input or pairs for interleaved input. Specify the limit as a decimal integer.
 sketchsamplerate=1  Samplerate for SendSketch.
-sketchminprob=0.2   Minprob for SendSketch.
+sketchminprob=0.6   Minprob for SendSketch.
 sketchdb=nt,refseq,silva  Servers to use for SendSketch.
 
 Other processing parameters:
@@ -17111,18 +17360,22 @@ library=frag        Set to 'frag', 'clip', 'lfpe', or 'clrs'.
 filterk=31          Kmer length for filtering stage.
 rcomp=t             Look for reverse-complements of kmers in addition to forward kmers.
 nexteralmp=f        Split into different files based on Nextera LMP junction sequence.  Only for Nextera LMP, not normal Nextera.
-extend=f            Extend reads during merging to allow insert size estimation of non-overlapping reads.
+extendauto=t        Automatically extend reads for insert-size estimation when the estimated distinct
+                    k-mer count is positive and below 40% of the calculated k-mer capacity.
+extend=<t/f>        Override automatic selection. Use t to extend reads for non-overlapping pairs or f to disable
+                    extension. A later extendauto=t restores automatic selection.
 pigz=t              Use pigz for compression.
 unpigz=t            Use pigz for decompression.
 khist=f             Set to true to generate a kmer-frequency histogram of the output data.
-merge=t             Set to false to skip generation of insert size histogram.
+merge=t             Estimate insert sizes with the BBMerge loose preset and write the histogram to ihist.
 
 Header-specific parameters:  (NOTE - Be sure to disable these if the reads have improper headers, like SRA data.)
 chastityfilter=t    Remove reads failing chastity filter.
-barcodefilter=f     Crash when improper barcodes are discovered.  Set to 'f' to disable,
-                    't' to remove improper barcodes, or 'crash' to crash if they are discovered.
-barcodes=           A comma-delimited list of barcodes or files of barcodes.
-filterbytile        Also needs to be disabled for SRA data.
+barcodefilter=f     (badbarcodes) Check the first read header in the first artifact filter. With t, discard
+                    the read or pair for an invalid barcode. With crash or fail, stop on an invalid barcode.
+barcodes=           (barcode) Comma-separated allowed barcodes or files of barcodes. A nonempty set
+                    enables filtering even with barcodefilter=f. Without a set, f leaves filtering off.
+failnobarcode=f     When barcode filtering is active, set to t to treat a missing barcode as invalid.
 
 Proxy Parameters:
 proxyhost=<addr>  HTTPS proxy hostname for environments requiring a proxy
@@ -17571,7 +17824,8 @@ in2=<file>          Input for 2nd read of pairs in a different file.
 ref=<file,file>     Comma-delimited list of reference files or directories.
                     Filenames may also be used without ref=, e.g. *.fa.
                     In addition to filenames, you may also use the keywords:
-                    adapters, artifacts, phix, lambda, pjet, mtst, kapa.
+                    adapters, artifacts, phix, lambda, pjet, mtst, kapa,
+                    polya, polyt, truseq, nextera, crisprs.
 literal=<seq,seq>   Comma-delimited list of literal reference sequences.
 touppercase=f       (tuc) Change all bases upper-case.
 interleaved=auto    (int) t/f overrides interleaved autodetection.
@@ -19039,14 +19293,21 @@ def splitsam(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str, s
     Written by Brian Bushnell
 Last modified February 9, 2015
 
-Description:  Splits a sam file into three files:
-Plus-mapped reads, Minus-mapped reads, and Unmapped.
-If 'header' is the 5th argument, header lines will be included.
+Description:  Splits a SAM file into plus-mapped, minus-mapped,
+and unmapped records.  Mapped records with flag 0x10 clear route to
+plus; mapped records with flag 0x10 set route to minus; unmapped
+records have flag 0x4 set.  Headers and empty lines are not counted.
 
-Usage:  splitsam <input> <plus output> <minus output> <unmapped output>
+Usage:  splitsam.sh <input> [plus output] [minus output] [unmapped output]
+        splitsam.sh <input> <plus output> <minus output> <unmapped output> header
 
-Input may be stdin or a sam file, raw or gzipped.
-Outputs must be sam files, and may be gzipped.
+Records for omitted trailing outputs are discarded but still counted.
+With all three output positions supplied, a fifth header token
+(case-insensitive) copies each encountered SAM header to every
+present writer.  Later arguments are ignored.
+
+Input may be stdin or a SAM file, raw or gzipped.
+Outputs must be SAM files, and may be gzipped.
 
     Args:
         capture_output (bool): If True, capture and return the output instead of printing it.
@@ -19067,9 +19328,23 @@ def splitsam4way(capture_output: bool = False, **kwargs) -> Union[None, Tuple[st
     Written by Brian Bushnell
 Last modified January 21, 2015
 
-Description:  Splits sam reads into 4 output files depending on mapping.
+Description:  Splits SAM records into plus-strand, minus-strand, chimeric,
+              and unmapped output files by flag and reference/strand relationships.
 
 Usage:  splitsam4way.sh <input> <outplus> <outminus> <outchimeric> <outunmapped>
+
+Use the case-insensitive literal path null to suppress only that output file.
+SAM headers are copied to every enabled output as they are encountered.
+
+Routes:
+  unmapped:  unmapped, mate-unmapped, unpaired, or secondary records
+  chimeric:  mapped paired non-secondary records on different references,
+             or with the same observed strands
+  plus/minus: remaining records by first-fragment strand, or mate strand for
+              non-first fragments
+
+Read and bucket counts include records whose selected writer is suppressed.
+Missing SEQ contributes zero stored bases without CIGAR inference.
 
 Please contact Brian Bushnell at bbushnell@lbl.gov if you encounter any problems.
 For documentation and the latest version, visit: https://bbmap.org
@@ -19093,9 +19368,25 @@ def splitsam6way(capture_output: bool = False, **kwargs) -> Union[None, Tuple[st
     Written by Brian Bushnell
 Last modified June 15, 2017
 
-Description:  Splits sam reads into 6 output files depending on mapping.
+Description:  Splits SAM records into 6 output files by read side,
+mapped strand, and mapping status.  First-in-template records, including records
+also marked last, and records marked as neither first nor last route as R1;
+last-only records route as R2.
 
-Usage:  splitsam6way.sh <input> <r1plus> <r1minus> <r1unmapped> <r2plus> <r2minus> <r2unmapped>
+Usage:  splitsam6way.sh <input> <r1plus> <r1minus> <r1unmapped> <r2plus> <r2minus> <r2unmapped> [maxReads]
+
+Routes:
+  r1plus      first/neither/both, mapped, plus strand
+  r1minus     first/neither/both, mapped, non-plus strand
+  r1unmapped  first/neither/both, unmapped
+  r2plus      last-only R2, mapped, plus strand
+  r2minus     last-only R2, mapped, non-plus strand
+  r2unmapped  last-only R2, unmapped
+
+Use case-insensitive 'null' to suppress any output.
+Header lines encountered before termination go to every non-null output.
+maxReads limits processed alignments, excluding headers; omit it to process all alignments.
+Counts include reads for null outputs; SAM '*' sequences add zero stored bases.
 
 Please contact Brian Bushnell at bbushnell@lbl.gov if you encounter any problems.
 For documentation and the latest version, visit: https://bbmap.org
@@ -19191,6 +19482,7 @@ Parameters:
 in_file=file         Specify the input fasta file, or stdin.
 out=stdout      Destination of primary output; may be directed to a file.
 gc=file         Writes ACGTN content per scaffold to a file.
+                Full scaffold names are retained, with each tab printed as a space.
 gchist=file     Filename to output scaffold gc content histogram.
 shist=file      Filename to output cumulative scaffold length histogram.
 gcbins=200      Number of bins for gc histogram.
@@ -19263,10 +19555,10 @@ def stats3(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str, str
 
     Help message:
     Written by Brian Bushnell
-Last modified January 21, 2025
+Last modified November 19, 2026
 
 Description:  In progress.
-Generates some assembly stats for multiple files.
+Generates a fixed nine-column, tab-separated assembly statistics table for multiple files.
 
 Usage:        stats3.sh in_file=file
 Or:           stats3.sh in_file=file,file
@@ -19274,8 +19566,17 @@ Or:           stats3.sh file file file
 
 Parameters:
 in_file=file         Specify the input fasta file(s), or stdin.
+                Aliases: input, in1, input1.
                 Multiple files can be listed without a 'in_file=' flag.
 out=stdout      Destination of primary output; may be directed to a file.
+extout=null     Output-format overrides are unsupported; nonempty values are rejected.
+                The last extout setting applies; null or an empty value clears it.
+reads=-1        Maximum nonempty sequence records per input, in input order.
+                Alias: maxreads. Negative is unlimited; zero reports empty statistics.
+                Empty header records do not count; preheader sequence counts as a record.
+ow=t            Allow replacing existing output files when app=f.
+app=f           Append a complete statistics table, including its header.
+                When enabled, append preserves existing contents and takes precedence over ow.
 
 Please contact Brian Bushnell at bbushnell@lbl.gov if you encounter any problems.
 For documentation and the latest version, visit: https://bbmap.org
@@ -21357,6 +21658,9 @@ and copying files.
 Usage:  testfilesystem.sh <in> <out> <log> <size> <ways> <interval in seconds>
 
 'in' should contain the # symbol if ways>1.
+Use the literal word null for <out> to measure read throughput on existing
+input files. This skips file generation and metadata writes and logs to
+stdout unless you specify a log file. For a single input file, set ways to 1.
 
 Please contact Brian Bushnell at bbushnell@lbl.gov if you encounter any problems.
 For documentation and the latest version, visit: https://bbmap.org
@@ -21385,7 +21689,9 @@ quality, compression, interleaving, and read length.  More than one file
 may be specified.  Note that ASCII-33 and ASCII-64 cannot always
 be differentiated.
 
-Usage:  testformat.sh <file>
+Usage:  testformat.sh <file> [more files ...]
+With multiple files, each line starts with the input filename.
+Set full=t for a detailed report for each file (see testformat2.sh).
 
 See also:  testformat2.sh, stats.sh
 
@@ -21424,7 +21730,9 @@ FORMAT/sample structure. Detailed ALT/GT, INFO/FILTER/ID semantics, declaration
 matching, numeric ranges, reference agreement and sorting remain unchecked.
 Blank VCF lines after the version are tolerated; final newline is not checked.
 
-Usage:  testformat2.sh <file>
+Usage:  testformat2.sh <file> [more files ...]
+Multiple inputs are reported separately in argument order. Output filenames
+are numbered to match, e.g. 1.qhist.txt and 2.qhist.txt.
 
 Parameters:
 
@@ -21540,25 +21848,38 @@ def tetramerfreq(capture_output: bool = False, **kwargs) -> Union[None, Tuple[st
     Written by Shijie Yao and Brian Bushnell
 Last modified April 25, 2025
 
-Description: DNA Tetramer analysis.
-DNA tetramers are counted for each sub-sequence of window size in the sequence.
+Description: DNA canonical k-mer window analysis.
+By default, canonical DNA tetramers are counted for each window in a sequence.
 The window slides along the sequence by the step length.
-Sub-sequence shorter than the window size is ignored. Tetramers containing N are ignored.
+Reverse-complement pairs share one column. U is treated as T.
+K-mers spanning N or other ambiguous bases are ignored; those bases are
+excluded from the GC denominator.
 
 Usage: tetramerfreq.sh in_file=<input file> out=<output file> step=500 window=2000
 
 Input may be fasta or fastq, compressed or uncompressed.
 
 Standard parameters:
-in_file=<file>       DNA sequence input file
-out=<file>      Output file name
-step/s=INT      Step size (default 500)
-window/w=INT    Window size (default 2kb); <=0 turns windowing off (e.g. short reads)
-short=T/F       Print lines for sequences shorter than window (default F)
-k=INT           Kmer length (default 4)
-gc              Print a GC column in the output.
-float           Output kmer frequencies instead of counts.
-comp            Output GC-compensated kmer frequencies.
+in_file=<file>           DNA sequence input file
+out/freq=<file>     Output file name
+step/s=INT          Step size; must be positive (default 500)
+window/w=INT        Window size; <=0 uses one whole-sequence row (default 2kb)
+                    For positive sizes, a final partial window is omitted
+short/keepshort=T/F Print rows for sequences shorter than the window (default F)
+dropshort=T/F       Suppress rows for sequences shorter than the window (default T)
+k=INT               Kmer length (default 4)
+gc=T/F              Print a GC column in the output
+float/floats/fraction=T/F
+                    Output fractions instead of counts
+comp/gccomp/compensate=T/F
+                    GC-compensate k-mer values
+
+Output modes:
+float=F comp=F      Raw counts
+float=T comp=F      Raw fractions
+float=F comp=T      Rounded GC-compensated counts
+float=T comp=T      GC-compensated fractions
+                    GC-compensated fractions may not sum to 1
 
 Java Parameters:
 -Xmx            This will set Java's memory usage, overriding autodetection.
@@ -21880,7 +22201,7 @@ def translate6frames(capture_output: bool = False, **kwargs) -> Union[None, Tupl
 Last modified February 17, 2015
 
 Description:  Translates nucleotide sequences to all 6 amino acid frames,
-or amino acids to a canonical nucleotide representation.
+or amino acids to representative nucleotide codons.
 Input may be fasta or fastq, compressed or uncompressed.
 
 Usage:  translate6frames.sh in_file=<input file> out=<output file>
@@ -21894,7 +22215,7 @@ in_file=<file>       Main input. in_file=stdin.fa will pipe from stdin.
 in2=<file>      Input for 2nd read of pairs in a different file.
 int=auto        (interleaved) t/f overrides interleaved autodetection.
 qin_file=auto        Input quality offset: 33 (Sanger), 64, or auto.
-aain_file=f          False if input is nucleotides, true for amino acids.
+aain_file=f          True if input is amino acids; false for nucleotides.
 reads=-1        If positive, quit after processing X reads or pairs.
 
 Output parameters:
@@ -21905,10 +22226,12 @@ append=f        Append to existing files.
 ziplevel=2      (zl) Compression level; 1 (min) through 9 (max).
 fastawrap=80    Length of lines in fasta output.
 qout=auto       Output quality offset: 33 (Sanger), 64, or auto.
-aaout=t         False to output nucleotides, true for amino acids.
-tag=t           Tag read id with the frame, adding e.g. ' fr1'
-frames=6        Only print this many frames.  
-                If you already know the sense, set 'frames=3'.
+aaout=t         True to output amino acids; false for representative codons.
+tag=t           For nucleotide input, add ' fr1' through ' fr6'.
+frames=6        For nucleotide input, emit up to this many first frames:
+                forward 0, 1, 2, then reverse-complement 0, 1, 2.
+                Frames where neither mate has a complete codon are omitted.
+                frames=0 emits no translated products; amino input ignores this.
 
 Java Parameters:
 -Xmx            This will set Java's memory usage, overriding autodetection.
@@ -21941,24 +22264,25 @@ def trimcontigs(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str
 Last modified October 1, 2024
 
 Description:  Trims contigs to remove sequence unsupported by read alignment.
-The coverage range file can be generated by pileup.sh.
+The coverage range file can be generated by pileup.sh and is grouped by
+#<contig> header lines with zero-based inclusive start-stop<TAB>depth records.
 
 Usage:  trimcontigs.sh in_file=<assembly> ranges=<ranges> out=<trimmed assembly>
 
 Parameters:
 in_file=<file>       File containing input assembly.
-ranges=<file>   File generated by pileup with the 'ranges' flag.
+ranges=<file>   (cov) CoveragePileup range output.
 out=<file>      Destination of clean output assembly.
 outdirty=<file> (outd) Optional dirty output containing removed contigs.
 gffin_file=<file>    Optional gff file.
-gffout=<file>   Modified gff file.
+gffout=<file>   Optional modified gff file.
 mincov=1        Discard contigs with lower average coverage than this.
 minlen=1        Discard contigs shorter than this, after trimming.
 trimmin_file=0       Trim the first and last X bases of each sequence.
 trimmax=big     Don't trim more than this much on contig ends.
-trimextra=5     Trim an additional amount when trimming.
+trimextra=5     (extra) Trim an additional amount when trimming.
 maxuncovered=3  Don't trim where there are at most this many uncovered bases.
-break=t         Break contigs where uncovered areas are present.
+break=t         (breakcontigs) Break contigs where uncovered areas are present.
 breaklist=      Optional file to report the list of broken contigs.
 skippolyn=t     Don't break around uncovered poly-Ns (scaffold breaks).
 
@@ -22128,7 +22452,7 @@ Usage:  unzip.sh in_file=<file> out=<file>
 
 Parameters:
 in_file=<file>       Input file.
-out=<file>      Output file for good reads.
+out=<file>      Output file.
 zl=             Set the compression level; 0-9 or 11.
 
 Please contact Brian Bushnell at bbushnell@lbl.gov if you encounter any problems.
@@ -22568,3 +22892,21 @@ For documentation and the latest version, visit: https://bbmap.org
     """
     args = _pack_args(kwargs)
     return _run_command("xdrophaligner.sh", args, capture_output)
+
+def zz_rename_package(capture_output: bool = False, **kwargs) -> Union[None, Tuple[str, str]]:
+    """
+    Wrapper for zz_rename_package.sh
+
+    Help message:
+    No help message found.
+
+    Args:
+        capture_output (bool): If True, capture and return the output instead of printing it.
+        in_file (str): Input file (replaces 'in=' parameter)
+        **kwargs: Other arguments for zz_rename_package.sh
+
+    Returns:
+        Union[None, Tuple[str, str]]: If capture_output is True, returns (stdout, stderr), else None.
+    """
+    args = _pack_args(kwargs)
+    return _run_command("zz_rename_package.sh", args, capture_output)

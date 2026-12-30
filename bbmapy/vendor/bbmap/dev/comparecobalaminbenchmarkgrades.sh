@@ -4,6 +4,14 @@ set -eo pipefail
 if [[ $# == 0 || $1 == -h || $1 == --help ]];then
  cat <<'HELP'
 Usage: dev/comparecobalaminbenchmarkgrades.sh in1=export_before in2=export_after out=fresh_prefix
+Optional family=cobalamin selects the exact canonical family used for both exports.
+Other families require matching .family.tsv identity files and report one biological
+union cohort, including first/last-detection genomes and fixed paired endpoints.
+Their version markers begin NCRNA; default cobalamin report bytes are unchanged.
+Member-label transitions are not measured for these unions: their summary rows
+are omitted and paired label_switches fields are NA. Any present .family.tsv
+declaration is checked even with default or explicit family=cobalamin.
+The changesonly, subset, replay and mode=report options remain cobalamin-only.
 Presentation: dev/comparecobalaminbenchmarkgrades.sh mode=report in=completed_tables \
   in2=original_replay out=fresh_directory t=1
 Report mode reads the six small-radius configurations on 1000/300 genomes,
@@ -12,6 +20,12 @@ preserves NA, separates absent from overlap-present losses and keeps fixed paire
 cohorts. It does not call, grade, fit or select. Endpoint PNGs are a separate plot step.
 
 Inputs are complete ExportCobalaminBenchmarkGrade views from the SAME reference.
+Optional changesonly=t writes only .unmatched.tsv, .unmatched_links.tsv,
+.lost.tsv, .lost_links.tsv and .change_summary.tsv. Each unmatched call has one
+old-outcome disposition, all positive overlap links are retained, and lost scored
+references form a separate population. Geometry is observed, ancestry is not.
+Historical per-call CM scores/contact/anchor flags are unavailable in these
+inputs. This option cannot combine with radius, trace or subset reporting.
 Optional subset=main.fa,minor.fa,third.fa reports named-model retention only when
 both libraries come from the SAME original generation and candidate is a subset.
 Optional radius=6 adds .paired_endpoints.tsv and .paired_loci.tsv for reference

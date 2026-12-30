@@ -27,6 +27,43 @@ hist=null       Gene length histogram.
 compareto=      Optional reference gff file to compare with the gene calls.
                 'auto' will name it based on the input file name.
 
+Protein-family calling modes:
+familymode=off  Use native CDS scoring (default). Use tails for protein-family
+                evidence at gene ends, or heads+tails to also score gene starts.
+familyreference=  Package locator for tails and heads+tails. The default is
+                ?bbgap/family.config. Omit this option in off mode.
+
+Native CDS scoring defaults (familymode=off):
+e1=0.25        Offset added to the start score before applying the f1 floor.
+f1=0.119375    Floor for the start-score term before taking its square root.
+minstartscore=-0.4  Minimum score threshold for a gene start.
+minorfscore=48.75   Minimum total ORF score.
+                Explicit values override defaults. familymode=tails and
+                familymode=heads+tails supply their own scoring defaults
+                for omitted values.
+
+Alternative CDS starts and path overlaps:
+breaklimit=36   Maximum generated starts per stop. -1 removes the cap.
+                Zero prevents start generation.
+relorfscorefraction=0.5  Minimum score is this fraction of the best ORF score
+                minus relorfscoreoffset. A negative fraction turns off the filter.
+relorfscoreoffset=10  Offset subtracted from the relative ORF score cutoff.
+relstartscoremargin=0.55  Reject a non-best ORF whose start score is below the
+                best start score minus this margin and whose inner coding score
+                falls below relstartcodingfactor times the best ORF's.
+                A negative margin turns off the filter.
+relstartcodingfactor=1.1  Coding score factor for the relative start filter.
+startrankfloor=5  Minimum inclusive cutoff for zero-based start rank.
+startrankdivisor=2  The cutoff is max(floor, start count / divisor) with integer
+                division. Zero turns off the rank filter.
+maxcdscdsoverlapss=80   Same-strand CDS-to-CDS overlap limit in bases for off/tails.
+                heads+tails defaults to 240 (provisional). RNA overlap limits
+                remain unchanged. Explicit overlap flags override mode defaults.
+maxcdscdsoverlapos=110  Opposite-strand CDS-to-CDS overlap limit in bases.
+cdscdsoverlaplengthpower=2.5  Length exponent for positive CDS-to-CDS overlap.
+cdscdsoverlapoffset=50        Penalty offset in bases for positive CDS-to-CDS overlap.
+cdscdsoverlappenaltypower=2   Penalty exponent for positive CDS-to-CDS overlap.
+
 Experimental protein-family support (default off):
 annotation=off  off: ordinary calling without protein-family models.
                 core: load only bbgap/models, ignoring additional packs.
@@ -148,6 +185,44 @@ tailidentitylowerreduction=0  Lower each set's identity-lower bound by this many
                 percentage points (finite 0..100); direct upper gates stay fixed.
                 These five flags require annotation=tailcascade. Overrides do
                 not recalibrate gates or modify the stored resource manifests.
+tailshortonly=f Explicitly load a residue or PODSUM dimer classifier.config
+                (file or directory)
+                from tailreference, without a LONG/TAILS package. Requires
+                annotation=tailcascade and an explicit tailmarginscale.
+                Uses structural verification, top50 and six-hit admission.
+                Preserves cap100 scanning and terminal99 SHORT queries for
+                longer candidates; accepted evidence is always SHORT.
+                Dimer scoring retains the package's alphabet, gap and span units;
+                automatic raw-score i0 is 4 for its eighth-bit scores.
+tailpaired=f    Explicit paired packages: tailreference is the TAILS100 component,
+                tailshortreference is the fixed SHORT40..99 component. Each may
+                name classifier.config (or its directory) or a compact families.tsv
+                file. Requires explicit tailmarginscale and tailshortmarginscale.
+                Retains each package's scorer and GC policy; uses structural
+                verification and existing cap100/first-start/LONG-first routing.
+                Cannot combine with tailshortonly or SHORT-only identity overrides.
+tailshortreference=  Explicit SHORT half for tailpaired=t; never inferred.
+tailshortmarginscale=  Positive own SHORT margin for tailpaired=t; never inherited
+                from the TAILS half. Keep the same SHORT component across comparisons.
+tailmarginscale= Required positive margin for direct SHORT or paired TAILS: use 1 for a
+                PREPARED model or the FINAL model's selected fit margin.
+                The selected margin is a companion fit result and is NOT stored
+                in classifier.config. No margin is inferred from the filename.
+tailidentityglobalonly=f  Explicitly replace only the identity acceptance upper
+                with tailidentityglobalminimum; preserve score and lower gates.
+tailidentityglobalminimum=  Required identity percentage minimum (0..100) for
+                either new identity mode. Both require tailshortonly=t and the
+                original explicit margin, applied before the identity policy.
+tailidentitymaxima=  Alternative combined mode: absolute raw maximum table path.
+tailidentitymaximareferences=  Matching original-roster reference evidence.
+tailidentitymaximabinding=  Version1 evidence/population metadata binding.
+tailidentitymaxbuffer=  Required finite nonnegative percentage-point buffer.
+                Combined mode requires all three normalized absolute paths,
+                buffer and global minimum. Its upper is max(original after
+                margin, observed maximum+buffer rounded upward, global minimum).
+                Unobserved families retain max(original,global minimum).
+                Combined and global-only modes are mutually exclusive; omission
+                preserves the original caller. Neither changes the parent files.
 tailbonus=     Required finite nonnegative score bonus for annotation=tailcascade.
                 Applied once per ORF at an accepted stop, after native scoring.
 tailcascadeoppositepenalty=0  Optional post-pruning penalty against complete,
@@ -410,6 +485,11 @@ euk18swindowpad=3109  Fallback window radius. Mapping uses K9.
 euk18sflank=100  Retained explicit engineering control.
 euk18sminlen=916 euk18smaxlen=4000 euk18sseedminhits=2
 euk18sseeddistinct=t euk18scollapsefrac=0.9
+ncrnacdsstarts=f Private cobalamin experiment: an accepted RNA may suppress an
+                over-extended CDS start only when a retained downstream real
+                start preserves its frame/stop and permits a legal RNA/CDS edge.
+                Existing scores and allowed residual overlap are retained.
+                CDS accuracy effects are experimental; disabled by default.
 ncrnaedge=t     Rescue rejected generic ncRNA candidates only at physical contig
                 ends; preserve existing family length cutoffs. Edge rescues
                 require identity >=0.60 and the family's verifier thresholds.
@@ -450,9 +530,14 @@ euk5smodelcutoffs=  Override resources/callgenes_euk5S/cutoffs.tsv; f uses scala
                 Explicit model tables take precedence over scalar identity flags.
                 Targeted scalar overrides bypass the default table, retaining .68
                 for either unset scalar. euk5s=f loads none of these resources.
-ncrna=t         Enable conserved RNase P, SRP, tmRNA and6S calling by default.
+slow=f          Add cobalamin with slow=t.
+                Explicit family flags override it in
+                either order. ncrna=f and single-family selectors still apply.
+                Eukaryotic families are controlled separately by euk=t.
+ncrna=t         Call RNase P, SRP, tmRNA, 6S, FMN, SAM-I, SAM-IV, TPP,
+                glycine, msiK and ZMP-ZTP by default.
                 Alias: generalncrna=.
-                Set f to disable this umbrella and omitted tmRNA/6S defaults.
+                Set f to disable this umbrella and its omitted child defaults.
                 Explicit conflicting child opt-ins fail loudly. Existing
                 cdsonly/trnaonly/etc selectors suppress these new defaults
                 unless generic families are also explicitly requested.
@@ -461,6 +546,8 @@ ncrna=t         Enable conserved RNase P, SRP, tmRNA and6S calling by default.
                 SRP resources: resources/callgenes_SRP/; one manifest binds
                 small/large models and shared seeds. Both subtypes are required.
                 tmRNA resources: resources/callgenes_tmRNA/.
+rnasep=t        Call RNase P. rnasep=f disables it independently.
+srp=t           Call both SRP subtypes. srp=f disables both independently.
 rrna17=         Omitted: 16S, 23S and 5S use the 17-mer callers with endpoint nets.
                 call16s=f/call23s=f/call5s=f disable the corresponding default.
                 Explicit f restores PGM methods for enabled prokaryotic families.
@@ -542,15 +629,45 @@ v2refresh=f     Recheck claimed loci before each ncRNA window when enabled.
 tmrna=t         Enable tmRNA; requires ncrna=t (or
                 generalncrna=t).  Endpoint refinement follows the global
                 ncrnaboundarynet flag below.
-cobalamin=f     Enable B12 riboswitch calling (RF00174, RF01482, RF01689).
-                Default off; uses calibrated seed, ranking and identity settings.
+cobalamin=f     Call B12 riboswitches (RF00174, RF01482, RF01689) with
+                cobalamin=t or slow=t. The complete package
+                uses one merged model walk, positional tips for RF01482, and
+                alignment-gated covariance acceptance. Calls retain their member.
 cobalaminroot=  Explicit group directory containing manifest.tsv, shared seeds,
-                and the three RF-named resource subdirectories.
+                and the three RF-named resource subdirectories. Select a complete
+                group; mixing individual payloads with its caller policy fails.
+cobalamincm=learned  Refine RF00174 ends with GA hold in the release package.
+                Use cobalamincm=off to skip covariance endpoint refinement.
+                Borderline covariance acceptance still runs in both modes.
+                Legacy groups also support these development endpoint policies.
+                Legacy off preserves configured tips;
+                contact tries radius16 then32 on band contact or impossibility,
+                keeping original ends when no finite band result is available.
+                32 tries radius32 with full-search fallback.
+                32only stops at32; 32to64 retries once at64 on band contact.
+                Neither uses exact search; unavailable/impossible keeps originals.
+                24to64 and 24to48 start at24, retry once on contact or impossibility,
+                then stop at64 or48. They keep unavailable-anchor originals.
+                Requires cobalamin=t and each selected member's CM and full map.
+                Replaces tip nets/voting after alignment trim, before selection.
+cobalamincmga=  Retain original ends when a CM proposal scores below that model's
+                GA threshold. Experimental; requires an enabled CM mode above.
+                Does not reject the accepted gene or change its detection score.
+cobalamincmmembers=  Legacy groups accept all or an explicit
+                comma list of RF00174,RF01482,RF01689. Unselected members retain
+                their ordinary packaged tips, or stay unrefined without tips.
+                A subset requires an enabled CM mode; it never enables CM implicitly.
 cobalaminddl=   Experimental RF00174 member-voted profile file; omitted by default.
                 Requires the ordinary passes=1 mode; never inherited by another caller run.
                 Uses forward middle-masked10-mer/2048-bucket raw-key ranking,
                 interleaved with the ordinary native floor2/keep-best proposals.
+cobalaminddlconsensus=f  Add separate runtime consensus-sketch matches to member
+                matches as a plain sum. Requires ordering-only 1024-bin profiles;
+                uses their exact geometry, seed and blacklist. No member keys change.
 cobalaminddlcap=384  Distinct proposal cap; allowed:384,50,all.
+		Ordering-only profiles instead inherit the loaded RF00174 topn policy;
+		omit this option, or supply a legacy-allowed value agreeing with topn.
+		They sort all native-eligible models before applying that cap.
                 all requires selected-format profiles and an explicit ncrnapolicy
                 with topn=2147483647,patience=2147483647 (both unlimited).
                 Unlimited rescue selects the highest-identity accepting model.
@@ -573,7 +690,7 @@ fmn=t           Call FMN riboswitches (RF00050), enabled by default.
                 suppress the omitted FMN default. Endpoints are not yet NN-refined.
 fmnroot=        Optional FMN resource directory containing manifest.tsv.
 fmnminlen=      Override the FMN minimum called length (default100).
-sam1=f          Enable SAM-I riboswitch calling (RF00162). Alias: sami.
+sam1=t          Call SAM-I riboswitches (RF00162), enabled by default. Alias: sami.
                 Requires ncrna=t. GFF family labels use SAM-I.
                 Uses 238 models, 70% identity and two distinct 17-mer seeds;
                 mapping uses 7-mers. HBM rescue is off; endpoint networks are on.
@@ -583,7 +700,15 @@ sam1boundarynn=t Refine SAM-I endpoints with the packaged networks; f disables.
 sam1boundarystartrange=-8,8  Inclusive start-offset search range.
 sam1boundarystoprange=-12,12 Inclusive stop-offset search range.
                 Family-scoped tuning uses ncrnafamily=sam1 and the controls below.
-tpp=f           Enable TPP riboswitch calling (RF00059), off by default.
+samiv=t         Call SAM-IV riboswitches (RF00634), enabled by default.
+                Uses the packaged 47 model pairs and trained endpoint networks.
+samivroot=      Select a SAM-IV directory containing manifest.tsv.
+                When ncrnafamily=samiv, supply a single root option.
+msik=t          Call msiK riboswitches (RF01747), enabled by default.
+msikroot=       Select an msiK directory containing manifest.tsv.
+zmpztp=t        Call ZMP-ZTP riboswitches (RF01750), enabled by default.
+zmpztproot=     Select a ZMP-ZTP directory containing manifest.tsv.
+tpp=t           Call TPP riboswitches (RF00059), enabled by default.
                 Requires resources/callgenes_TPP or an explicit tpproot directory.
                 Uses 425 models, two distinct 17-mer seeds, mapping K7,
                 minimum one shared mapping kmer, all-model shortlist capacity,
@@ -596,7 +721,7 @@ tppcdsstop=f    Limit TPP 3' extension at the next same-strand CDS start.
 tpproot=        Optional TPP resource directory containing manifest.tsv.
 tppminlen=      Override the minimum called length (default 50 bases).
                 Family-scoped tuning uses ncrnafamily=tpp and the controls below.
-glycine=f      Glycine aptamer calling (RF00504), off by default.
+glycine=t      Call glycine aptamers (RF00504). glycine=f disables them.
                 Requires ncrna=t and a complete callgenes_Glycine resource package.
                 Uses two distinct 17-mer seeds,
                 7-mer mapping with at least one hit, all hit-bearing models ranked,
@@ -673,11 +798,14 @@ sixsrf00013boundarystoprange=-8,8  Inclusive 3' correction range.
                     Ranges include zero and contain at most 257 positions
                     within -256..256. Missing resources fail loudly.
 ncrnafamily=    Select rnasep, srp_small, srp_large, tmrna, sixs_rf00013,
-                sixs_rf01685, r58, lsu, s18, fmn, sam1, tpp, glycine, cobalamin, cobalamin_rf00174,
+                sixs_rf01685, r58, lsu, s18, fmn, sam1, samiv, msik, zmpztp, tpp,
+                glycine, cobalamin, cobalamin_rf00174,
                 cobalamin_rf01482, cobalamin_rf01689, or euk5S as the generic sweep
                 overrides below; requires ncrna=t (or generalncrna=t).  A tmrna
                 target also requires tmrna=t; a sixs_* target also requires
-                sixs=t; an r58 or lsu target also requires r58lsu=t; an s18
+                sixs=t; RNase P and SRP targets require their respective switches;
+                paired-family targets require their family to remain enabled.
+                An r58 or lsu target also requires r58lsu=t; an s18
                 target requires s18=t; cobalamin members require cobalamin=t.
                 ncrnafamily=cobalamin applies controls to all three B12 members.
                 euk5S instead requires euk5s=t,
@@ -689,7 +817,8 @@ ncrnafamily=    Select rnasep, srp_small, srp_large, tmrna, sixs_rf00013,
 ncrnafamilyroot= Optional resource directory for the selected ncrnafamily only.
                 Requires manifest.tsv matching that family; explicit payload
                 paths still take precedence. Supports rnasep, tmrna, srp_small,
-                srp_large, sixs_rf00013, sixs_rf01685, fmn, sam1, tpp, glycine and individual
+                srp_large, sixs_rf00013, sixs_rf01685, fmn, sam1, samiv, msik, zmpztp,
+                tpp, glycine and individual
                 cobalamin members. Other family selectors are not supported.
                 SRP, 6S and cobalamin members require the GROUP directory,
                 not its member subdirectory. Other members keep their usual
@@ -713,6 +842,15 @@ ncrnaseedminhits=  Conserved 17-mer seed threshold for selected euk5S, B12,
 ncrnaindexk=    Targeted family mapping k (1-15); seed k remains unchanged. Larger values
                 allocate exponentially larger indices; 6/7 are tuning choices.
 ncrnaindextopn=  Maximum models shortlisted per candidate (>=1).
+ncrnanativeddl=t  Use native k-mer model ranking for generic prokaryotic ncRNAs.
+                Ordinary calling uses consensus sketches made from the installed
+                model sequences. This switch leaves cobalamin and typed RNAs
+                on their usual paths and cannot accompany ncrnaconsensusddl=.
+ncrnaconsensusddl= Experimental per-member consensus model ranking. Use comma-
+                separated family:bins:hits[:scheme[:split[:hashmask]]]]
+                records. Schemes are7+9 or8+10; split25/75 or50/50; default mask12345.
+                Other members keep their experimental native or stored mapper.
+                Example: srp_large:512:24:7+9:25/75:12345
 ncrnapolicy=    Optional TSV containing exactly one complete policy for named
                 shared-boundary ncRNA members. Uses the sweep policy columns:
                 policy, member, mode, topn, floor, minhits, topfrac, qfrac, patience.
@@ -722,9 +860,10 @@ ncrnapolicy=    Optional TSV containing exactly one complete policy for named
                 shortlist flags for those members only. Mapping K, resources,
                 seeds, identity thresholds, endpoints and path scores are separate.
                 Patience -1 keeps legacy stopping, 0 stops at the first eligible
-                pass, 2147483647 visits the
-                entire shortlist. Failed-primary rescue retains legacy stopping.
-                Omitted means no table; packaged defaults remain unchanged.
+                pass, and full visits the entire shortlist.
+                Failed-primary rescue retains legacy stopping.
+                An explicit table uses the previous native or stored mapper for
+                each member without an explicit consensus selection.
                 Example invocation: callgenes.sh in=genome.fa out=calls.gff \
                 sam1=t ncrnapolicy=policy.tsv
                 Minimal policy.tsv (literal tabs between columns):
@@ -770,13 +909,18 @@ ncrnadiag=     Optional stage-diagnostic TSV path; alias r58diag. Reports all
 ncrnaboundarytrace=  Optional candidate-to-final-path boundary score TSV.
 ncrnaboundarytracefamily=  Explicit shared-boundary member or group to trace.
                 Both options, gffinputordinal=t, unpaired assemblies, and an
-                ungated scalar/positional package are required. No output or
+                ungated scalar/positional package are required for score replay. No output or
                 capture state is created when omitted. Scalar capture also
                 scores the second end with the first held for margin replay;
                 its extra diagnostic work is not ordinary inference timing.
-ncrnaboundaryinvocationsonly=f  Observe actual positional-refiner calls and final
+ncrnaboundaryinvocationsonly=f  Observe actual positional/CM-refiner calls and final
                                selection without score replay. Requires the two
                                trace options above; supports full-error packages.
+                With any enabled cobalamincm mode, invocation-only tracing records
+                post-trim originals, raw CM proposals, effective/final bounds,
+                score/GA, model lengths, band contacts and anchor provenance.
+                Missing searches remain distinct from attempted impossibility.
+                CM trace schema is version 4; this adds no CM alignments.
 ncrnaselectiontrace=  Optional selected path/report geometry and neighbour-overlap
                      TSV; requires invocation-only boundary tracing. Observes all
                      selected feature identities before applying reported ends.

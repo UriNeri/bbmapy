@@ -14,7 +14,7 @@ __pycache__/
 .pypi-version
 
 # C extensions
-*.so
+# *.so
 
 # Distribution / packaging
 .Python
@@ -178,3 +178,4 @@ cython_debug/
 .pixi
 *.egg-info
 .vscode/
+experiments/

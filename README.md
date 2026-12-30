@@ -1,7 +1,7 @@
 # bbmapy
 
 A Python wrapper for BBTools.
-Current version of bbmapy is v40.06.
+Current version of bbmapy is v40.07.
 
 ## Installation
 

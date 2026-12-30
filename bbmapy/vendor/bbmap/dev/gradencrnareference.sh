@@ -39,11 +39,32 @@ restrictreference=f Default strict mode requires equal complete input population
              original baseline; this flag does not independently prove that claim.
 
 Options:
+typed=f      Opt in to saved native tRNA/rRNA queries as well as generic RNA.
+             Native column-9 tokens tRNA/5S/16S/18S/23S project to the existing
+             tRNA/5S/SSU/SSU/LSU reference families. All four unions are included;
+             generic familymap rules remain explicit. No model is invented for
+             typed rows lacking one. Unknown/conflicting native identities fail.
+             Default/off outputs retain their existing schema and behavior.
+             Typed raw outputs append native_type/reported_family; inputs append
+             projected_typed, already contained in included/excluded_queries.
+             Conservation: features=cds+trna+rrna+included+excluded-projected_typed.
+             Supported for saved GFFs only, not the generic-only live API or
+             optional subtype-evidence mode. This does not establish euk truth
+             or independent member/subtype denominators within a shared union.
 overlap=0.5  Minimum reciprocal overlap for scored matches; must be in (0,1].
              Masks use any positive same-input/family/contig/strand overlap only
              when the call has no eligible scored reference. Exact duplicate
              evaluated calls never consume additional scored references.
 t=1          Native I/O thread setting; grading processes one input at a time.
+inexact=f    Also write paired overlap reports when true. Existing strict outputs
+             remain unchanged. Freeze the strict one-to-one matches, then match
+             unused unique calls to unused scored references by any positive
+             same-input/family/contig/strand overlap, maximizing the remaining
+             pairs. Added pairs are TP_INEXACT (matched, endpoints inexact), not
+             a missed reference plus an unmatched call. Adjacency is not overlap.
+             Scored overlap takes precedence over masks; duplicates still cannot
+             consume another reference. This strict-first extension does not
+             optimize alternative strict assignments for more relaxed pairs.
 -Xmx4g       Heap; launch defaults are 4 GB maximum and 256 MB initial.
 ow=f         Fresh files required. Overwrite and append are unsupported.
 
@@ -108,6 +129,18 @@ Outputs:
 .subtype_counts.tsv Optional: distinct parent counts, including multi-supported.
              Choose a presentation by selecting a stored view, never by filtering
              recovery TP/FN labels to derive exclusive assignments.
+.overlap.raw.tsv With inexact=t: parallel union-query/reference outcomes, with
+             TP_INEXACT for additional pairs failing the strict reciprocal test.
+             Query and reference rows are two views of ONE consumed pair.
+.overlap.inputs.tsv With inexact=t: one row per input/family, including zero-call
+             inputs; strict matched/missed/unmatched/masked beside inclusive
+             matched/endpoints_inexact/missed/unmatched/masked and endpoint counts.
+             endpoints_inexact counts only the ADDED overlap-only pairs; matched
+             includes both strict and added pairs. Masked references never match.
+.overlap.summary.tsv Same columns aggregated by family, input_id=ALL. The old
+             strict .summary.tsv and optional subtype reports remain unchanged.
+             A one-base overlap is detection evidence under this explicit rule,
+             not proof of accurate endpoints or independently established truth.
 
 Report text escapes percent/tab/CR/LF as %HH and otherwise preserves UTF-8.
 Reference masks remove uncertainty from scoring; they can hide actual false calls.
